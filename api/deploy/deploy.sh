@@ -17,19 +17,22 @@ REMOVE_DOMAIN=0
 DRY_RUN=0
 DESTROY=0
 ASSUME_YES=0
-SELF_KEYS=0
+SELF_KEYS=""; BILLING=""; RATE_LIMIT=""; BURST_LIMIT=""
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 usage() {
   cat <<'USAGE'
-usage: deploy.sh [--budget-email ADDRESS] [--domain NAME --certificate-arn ARN [--hosted-zone-id ID]] [--self-keys] [--stack NAME] [--destroy] [--dry-run] [--yes]
+usage: deploy.sh [--budget-email ADDRESS] [--domain NAME --certificate-arn ARN [--hosted-zone-id ID]] [--self-keys|--no-self-keys] [--on-demand] [--rate-limit N] [--burst-limit N] [--stack NAME] [--destroy] [--dry-run] [--yes]
 
   --budget-email   where the 5 USD monthly budget alerts go (required to deploy)
   --domain         serve the API on this host name (api.example.com) on API Gateway; needs --certificate-arn
   --certificate-arn  ACM certificate for --domain, in the SAME region as the stack (the script checks)
   --hosted-zone-id Route 53 hosted zone of --domain; the DNS records are then created for you (otherwise you add one CNAME)
   --remove-domain  take the custom domain (and its DNS record) away again; the default API address comes back
-  --self-keys      let Scout and Ledger generate their own keys (give it on every deploy: leaving it out turns it off)
+  --self-keys      let Scout and Ledger generate their own keys (--no-self-keys turns it off again; leaving both out keeps the stack as it is)
+  --on-demand      switch the DynamoDB table to pay-per-request billing: no write ceiling, so big batches stop being throttled (costs per request)
+  --rate-limit N   requests per second the whole API accepts (API Gateway throttle, 1-1000, default 20)
+  --burst-limit N  short-burst allowance on top of --rate-limit (1-2000, default 40)
   --stack NAME     CloudFormation stack name (default crimson-ledger)
   --destroy        delete the stack, the artifacts bucket and the pepper parameter
   --dry-run        print the commands instead of running them
@@ -47,6 +50,10 @@ while [ $# -gt 0 ]; do
     --hosted-zone-id) ZONE_ID="${2:?--hosted-zone-id needs a value}"; shift 2 ;;
     --remove-domain) REMOVE_DOMAIN=1; shift ;;
     --self-keys) SELF_KEYS=1; shift ;;
+    --no-self-keys) SELF_KEYS=0; shift ;;
+    --on-demand) BILLING=PAY_PER_REQUEST; shift ;;
+    --rate-limit) RATE_LIMIT="${2:?--rate-limit needs a value}"; shift 2 ;;
+    --burst-limit) BURST_LIMIT="${2:?--burst-limit needs a value}"; shift 2 ;;
     --stack) STACK="${2:?--stack needs a value}"; shift 2 ;;
     --destroy) DESTROY=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
@@ -160,6 +167,26 @@ key_count() {
   rm -f "$out"
 }
 
+# tuning_overrides prints the overrides for the flags above, one per line; a flag left out prints nothing, so a re-deploy
+# keeps the value the stack already has.
+tuning_overrides() {
+  [ -z "$SELF_KEYS" ] || printf '%s
+' "SelfKeys=${SELF_KEYS}"
+  [ -z "$BILLING" ] || printf '%s
+' "TableBilling=${BILLING}"
+  [ -z "$RATE_LIMIT" ] || printf '%s
+' "ApiRateLimit=${RATE_LIMIT}"
+  [ -z "$BURST_LIMIT" ] || printf '%s
+' "ApiBurstLimit=${BURST_LIMIT}"
+}
+
+check_tuning_flags() {
+  case "$RATE_LIMIT" in ""|*[!0-9]*) [ -z "$RATE_LIMIT" ] || { echo "--rate-limit must be a whole number" >&2; exit 2; } ;; esac
+  case "$BURST_LIMIT" in ""|*[!0-9]*) [ -z "$BURST_LIMIT" ] || { echo "--burst-limit must be a whole number" >&2; exit 2; } ;; esac
+  if [ -n "$RATE_LIMIT" ] && { [ "$RATE_LIMIT" -lt 1 ] || [ "$RATE_LIMIT" -gt 1000 ]; }; then echo "--rate-limit must be 1-1000" >&2; exit 2; fi
+  if [ -n "$BURST_LIMIT" ] && { [ "$BURST_LIMIT" -lt 1 ] || [ "$BURST_LIMIT" -gt 2000 ]; }; then echo "--burst-limit must be 1-2000" >&2; exit 2; fi
+}
+
 # domain_overrides prints the CloudFormation parameter overrides for the custom domain, one per line. With no domain
 # flag it prints nothing, so a re-deploy keeps whatever the stack already has.
 domain_overrides() {
@@ -185,6 +212,7 @@ check_domain_flags() {
 deploy() {
   [ -n "$BUDGET_EMAIL" ] || { echo "--budget-email is required" >&2; exit 2; }
   check_domain_flags
+  check_tuning_flags
   [ "$DRY_RUN" -eq 1 ] || command -v jq >/dev/null || { echo "jq not found" >&2; exit 1; }
   echo "This creates: a DynamoDB table, 2 Lambda functions, an API Gateway HTTP API in front of the public one, 2 roles, 2 log groups, a 5 USD budget, an artifacts bucket."
   confirm "$ACCOUNT"
@@ -194,10 +222,10 @@ deploy() {
   run aws cloudformation package --template-file "$ROOT/api/deploy/template.yaml" \
     --s3-bucket "$BUCKET" --output-template-file "$ROOT/api/build/packaged.yaml"
   local overrides=()
-  while IFS= read -r line; do [ -n "$line" ] && overrides+=("$line"); done < <(domain_overrides)
+  while IFS= read -r line; do [ -n "$line" ] && overrides+=("$line"); done < <(domain_overrides; tuning_overrides)
   run aws cloudformation deploy --template-file "$ROOT/api/build/packaged.yaml" --stack-name "$STACK" \
     --capabilities CAPABILITY_IAM \
-    --parameter-overrides "BudgetEmail=${BUDGET_EMAIL}" "PepperParameterName=${PEPPER_PARAM}" "SelfKeys=${SELF_KEYS}" ${overrides[@]+"${overrides[@]}"}
+    --parameter-overrides "BudgetEmail=${BUDGET_EMAIL}" "PepperParameterName=${PEPPER_PARAM}" ${overrides[@]+"${overrides[@]}"}
   local url fn dns
   url="$(query aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" --output text)"
   dns="$(query aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='DnsTarget'].OutputValue" --output text)"
