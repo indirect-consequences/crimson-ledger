@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"crimsonledger/internal/domain"
+	"crimsonledger/internal/store"
 )
 
 const (
@@ -169,8 +170,14 @@ func (s *server) pingError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-// storeError answers 503 when the store timed out and 500 for anything else, never showing the cause.
+// storeError answers 503 when the store timed out or is throttling and 500 for anything else, never showing the cause.
 func (s *server) storeError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, store.ErrUnavailable) { // the database is throttling: the client should retry, not drop the batch
+		s.log.Warn("store unavailable", "requestId", requestIDOf(r), "err", err.Error())
+		w.Header().Set("Retry-After", unavailableRetryAfter)
+		writeError(w, r, http.StatusServiceUnavailable, codeUnavailable, "temporarily unavailable")
+		return
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		s.log.Warn("store timeout", "requestId", requestIDOf(r))
 		w.Header().Set("Retry-After", unavailableRetryAfter)
