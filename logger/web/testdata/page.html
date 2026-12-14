@@ -1,0 +1,724 @@
+<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-FIXTURE-NONCE'; style-src 'nonce-FIXTURE-NONCE'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"><style nonce="FIXTURE-NONCE">.keyfield{display:flex;gap:.4rem;align-items:center}
+.keyfield input{flex:1}
+.keyfield button{background:none;border:1px solid currentColor;border-radius:4px;cursor:pointer;padding:.2rem .4rem}
+.keyfield svg{width:1.1rem;height:1.1rem;display:block}
+</style><style nonce="FIXTURE-NONCE">:root {
+  color-scheme: light dark;
+  --bar-bg: #f1f2f4;
+  --bar-fg: #3f4652;
+  --bar-edge: #d4d7dd;
+  --tile-hover: #e2e5ea;
+  --focus: #2563eb;
+  --page-bg: #ffffff;
+  --page-fg: #111827;
+  --dot-ok: #16a34a;
+  --dot-busy: #2563eb;
+  --dot-warn: #d97706;
+  --dot-error: #dc2626;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bar-bg: #15171b;
+    --bar-fg: #c3c8d1;
+    --bar-edge: #2a2e35;
+    --tile-hover: #23272e;
+    --focus: #60a5fa;
+    --page-bg: #0f1114;
+    --page-fg: #e5e7eb;
+  }
+}
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex;
+  overflow: hidden;
+  background: var(--page-bg);
+  color: var(--page-fg);
+  font: 14px system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+/* The app bar: always shown, never collapses; nothing in the page can hide it. */
+.bar {
+  display: flex !important;
+  flex: 0 0 60px;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 100vh;
+  padding: 8px 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: var(--bar-bg);
+  border-right: 1px solid var(--bar-edge);
+}
+.tile {
+  position: relative;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  padding: 8px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--bar-fg);
+  cursor: pointer;
+  transition: transform 80ms ease-out, background-color 80ms ease-out;
+}
+.tile svg {
+  display: block;
+  width: 28px;
+  height: 28px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* Artwork tiles: the picture is the button; the accent shows as a ring when the tile is selected. */
+.tile.has-art { padding: 3px; }
+.tile .art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 9px;
+  pointer-events: none;
+  user-select: none;
+}
+.tile.has-art[aria-selected="true"] { box-shadow: 0 0 0 2px var(--accent); }
+.tile:hover { transform: translateY(-1px); background: var(--tile-hover); }
+.tile:focus { outline: none; }
+.tile:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tile[aria-selected="true"] { background: var(--accent); color: #ffffff; }
+/* 3 px marker on the bar's inner (right) edge, next to the content. */
+.tile[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  right: -8px;
+  width: 3px;
+  border-radius: 3px 0 0 3px;
+  background: var(--accent);
+}
+.dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 2px solid var(--bar-bg);
+  display: none;
+}
+.dot[data-status="ok"] { display: block; background: var(--dot-ok); }
+.dot[data-status="busy"] { display: block; background: var(--dot-busy); }
+.dot[data-status="warn"] { display: block; background: var(--dot-warn); }
+.dot[data-status="error"] { display: block; background: var(--dot-error); }
+.content { position: relative; flex: 1 1 auto; min-width: 0; height: 100vh; }
+.mount { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: auto; }
+.fatal { margin: 24px; }
+@media (prefers-reduced-motion: reduce) { .tile { transition: none; } .tile:hover { transform: none; } }
+</style></head><body><nav id="bar" class="bar" role="tablist" aria-orientation="vertical" aria-label="Apps"></nav>
+<main id="content" class="content"></main>
+<template id="tpl-scout"><main class="scout">
+  <h1>Crimson Scout</h1>
+  <section id="status" aria-live="polite">
+    <div class="line"><span id="dot" class="dot idle"></span><strong id="state">Idle</strong><span id="reason"></span></div>
+    <div class="buttons">
+      <button id="toggle" type="button">Start</button>
+    </div>
+    <dl class="counters">
+      <div><dt>Lines read</dt><dd id="c-lines">0</dd></div>
+      <div><dt>Contacts</dt><dd id="c-contacts">0</dd></div>
+      <div><dt>Batches sent</dt><dd id="c-sent">0</dd></div>
+      <div><dt>Waiting</dt><dd id="c-queued">0</dd></div>
+      <div><dt>Last success</dt><dd id="c-last">never</dd></div>
+    </dl>
+  </section>
+
+  <section id="settings">
+    <h2>Settings</h2>
+    <label>Server address<input id="serverUrl" type="url" autocomplete="off" spellcheck="false"></label>
+    <label>API key<div id="keyHost"></div></label>
+    <label>Combat log folder
+      <div class="row"><input id="logs_dir" type="text" autocomplete="off" spellcheck="false"><button id="pick" type="button">Browse</button></div>
+    </label>
+    <label>Realm type
+      <select id="ruleset">
+        <option value="auto">Detect automatically</option><option value="normal">Normal</option>
+        <option value="pvp">PvP</option><option value="rp">RP</option><option value="rppvp">RP-PvP</option>
+      </select>
+    </label>
+    <label>Upload every (milliseconds)<input id="upload_interval_ms" type="number" min="500" max="60000" step="100"></label>
+    <label>Extra certificate file (optional)<input id="caFile" type="text" autocomplete="off" spellcheck="false"></label>
+    <div class="buttons">
+      <button id="save" type="button">Save</button>
+      <button id="test" type="button">Test connection</button>
+      <button id="genkey" type="button">Generate key</button>
+    </div>
+    <p id="msg" role="status"></p>
+    <p class="file" id="file"></p>
+  </section>
+
+  <section>
+    <h2>Activity</h2>
+    <ul id="activity"></ul>
+  </section>
+</main>
+</template><template id="tpl-ledger"><section class="fake"><h1 id="title">Fake</h1><input id="field"><button id="pingBtn" type="button">Ping</button><button id="slowBtn" type="button">Slow</button><button id="boomBtn" type="button">Boom</button><output id="out"></output><span id="tick"></span><span id="shows">0</span><span id="hides">0</span></section></template><script nonce="FIXTURE-NONCE">"use strict";
+(function () {
+  const REMASK_MS = 15000;
+  // SVG namespace identifier (never fetched); split so the page-wide external-URL guard stays strict.
+  const SVG_NS = "http" + "://www.w3.org/2000/svg";
+  const EYE = "M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12zm11-3a3 3 0 100 6 3 3 0 000-6z";
+  const EYE_OFF = "M2 2l20 20M10.6 6.1A10.9 10.9 0 0112 5c7 0 11 7 11 7a18 18 0 01-3.2 4M6.5 6.6C3.4 8.4 1 12 1 12s4 7 11 7c1.7 0 3.2-.4 4.5-1";
+
+  /**
+   * Mount the masked API-key field. The real key never enters the DOM until reveal() resolves.
+   * Root-aware (shell modules mount into a shadow root): host may be an id, looked up with env.$ (pass the shell's
+   * api.$) or env.root.getElementById, else document.getElementById. Elements are created with env.doc, else the
+   * host's ownerDocument, else document.
+   * @param {Element|string} host container element, or its id
+   * @param {{hasKey:boolean, mask:string, reveal:function():Promise<string>}} o
+   * @param {{$?:function(string):Element, root?:{getElementById:Function}, doc?:Document, setTimeout?:Function, clearTimeout?:Function}} [env]
+   * @returns {{remask:function(), newKey:function():(string|null), input:Element}}
+   */
+  function mount(host, o, env) {
+    env = env || {};
+    if (typeof host === "string") {
+      const id = host;
+      host = env.$ ? env.$(id) : (env.root || document).getElementById(id);
+      if (!host) throw new Error("keyfield: no element #" + id);
+    }
+    const e = Object.assign({ setTimeout: setTimeout.bind(globalThis), clearTimeout: clearTimeout.bind(globalThis) }, env);
+    e.doc = env.doc || host.ownerDocument || document;
+    const input = e.doc.createElement("input");
+    const btn = e.doc.createElement("button");
+    const state = { revealed: false, timer: null, edited: false };
+    if (host.__keyfieldOff) host.__keyfieldOff(); // mounting again (settings reopened) replaces the old field instead of adding a second
+    host.textContent = "";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    btn.type = "button";
+    host.className = "keyfield";
+    host.append(input, btn);
+
+    function icon(off) {
+      btn.textContent = "";
+      const svg = e.doc.createElementNS(SVG_NS, "svg");
+      const p = e.doc.createElementNS(SVG_NS, "path");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      p.setAttribute("d", off ? EYE_OFF : EYE);
+      p.setAttribute("fill", "none");
+      p.setAttribute("stroke", "currentColor");
+      svg.append(p);
+      btn.append(svg);
+      btn.setAttribute("aria-pressed", off ? "true" : "false");
+      btn.setAttribute("aria-label", off ? "Hide API key" : "Show API key");
+    }
+
+    function remask() {
+      e.clearTimeout(state.timer);
+      state.revealed = false;
+      state.edited = false;
+      input.value = o.hasKey ? o.mask : "";
+      input.type = "password";
+      input.dataset.hasKey = String(o.hasKey);
+      icon(false);
+    }
+
+    // Passive triggers (alt-tab, timer) must never discard what the user typed: hide it, keep it.
+    function hide() {
+      if (!state.edited) return remask();
+      e.clearTimeout(state.timer);
+      state.revealed = false;
+      input.type = "password";
+      icon(false);
+    }
+
+    async function reveal() {
+      const key = await o.reveal();
+      input.value = key;
+      input.type = "text";
+      state.revealed = true;
+      icon(true);
+      state.timer = e.setTimeout(hide, REMASK_MS);
+    }
+
+    btn.addEventListener("click", () => (state.revealed ? remask() : reveal()));
+    // Focus (including returning from alt-tab) never edits the value; the mask is cleared on the first real edit.
+    input.addEventListener("focus", () => { if (!state.edited && input.value === o.mask) input.select?.(); });
+    input.addEventListener("beforeinput", () => {
+      if (!state.revealed && !state.edited && input.value === o.mask) input.value = "";
+    });
+    input.addEventListener("input", () => { state.edited = true; });
+    input.addEventListener("keydown", (ev) => { if (ev.key === "Escape") remask(); });
+    const win = e.doc.defaultView;
+    win?.addEventListener("blur", hide);
+    host.__keyfieldOff = () => { e.clearTimeout(state.timer); win?.removeEventListener("blur", hide); };
+    remask();
+
+    return {
+      input,
+      remask,
+      /** @returns {string|null} the new key typed by the user, or null when unchanged (Go keeps the stored key). */
+      newKey() { return state.edited && input.value !== o.mask ? input.value : null; },
+    };
+  }
+
+  window.__app = window.__app || {};
+  window.__app.keyfield = { mount, REMASK_MS };
+})();
+</script><script nonce="FIXTURE-NONCE">"use strict";
+// The shell page: the vertical app bar and one Shadow DOM mount per app (docs/plans/merge-apps.md sections 3 and 5).
+// Apps are mounted once and only shown or hidden afterwards; nothing here pauses or tears down an app.
+(function () {
+  // SVG namespace identifier (never fetched); split so the page-wide external-URL guard stays strict.
+  const SVG_NS = "http" + "://www.w3.org/2000/svg";
+  const script = document.currentScript;
+  const NONCE = (script && script.nonce) || "";
+  const $ = (id) => document.getElementById(id);
+
+  const defs = Object.create(null); // id -> function (root, api), from __shell.register
+  const styles = Object.create(null); // id -> css text, from __shell.style
+  const inbox = Object.create(null); // id -> { channel: latest value } waiting for an api.on handler
+  const mods = Object.create(null); // id -> record, built on boot
+  const order = []; // ids in registry order
+  let selected = "";
+  let focusIdx = 0;
+  let booted = false;
+
+  const apps = (window.__apps = window.__apps || {});
+
+  function report(id, what, e) {
+    console.error("[" + id + "] " + what + ": " + (e && e.message ? e.message : String(e)));
+  }
+
+  function register(id, fn) {
+    if (typeof fn === "function" && !defs[id]) defs[id] = fn;
+  }
+
+  function style(id, css) {
+    styles[id] = String(css);
+  }
+
+  function makeApi(m) {
+    const id = m.id;
+    const ns = (apps[id] = apps[id] || {});
+    return Object.freeze({
+      id: id,
+      ns: ns,
+      $: (el) => (m.root ? m.root.getElementById(el) : null),
+      call(name) {
+        const args = Array.prototype.slice.call(arguments, 1);
+        const fn = window[id + "." + name];
+        if (typeof fn !== "function") return Promise.reject(new Error("no binding " + id + "." + name));
+        try {
+          return Promise.resolve(fn.apply(window, args));
+        } catch (e) {
+          return Promise.reject(e);
+        }
+      },
+      on(channel, fn) {
+        (m.handlers[channel] = m.handlers[channel] || []).push(fn);
+        const box = inbox[id];
+        if (box && Object.prototype.hasOwnProperty.call(box, channel)) {
+          const v = box[channel];
+          delete box[channel];
+          deliver(m, fn, v, channel);
+        }
+      },
+      onShow(fn) { m.show.push(fn); },
+      onHide(fn) { m.hide.push(fn); },
+      shown: () => selected === id,
+    });
+  }
+
+  function deliver(m, fn, value, what) {
+    try {
+      fn(value);
+    } catch (e) {
+      report(m.id, what, e);
+    }
+  }
+
+  function fire(m, list, what) {
+    list.slice().forEach((fn) => deliver(m, fn, undefined, what));
+  }
+
+  function icon(d) {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+    return svg;
+  }
+
+  // Artwork for the tile: a PNG data URI (the page's CSP allows img-src data:). Decorative, the button carries the name.
+  function artwork(src) {
+    const img = document.createElement("img");
+    img.className = "art";
+    img.setAttribute("src", src);
+    img.setAttribute("alt", "");
+    img.setAttribute("aria-hidden", "true");
+    img.setAttribute("draggable", "false");
+    return img;
+  }
+
+  function makeTile(app, i) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "tile";
+    b.id = "tile-" + app.id;
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", "false");
+    b.setAttribute("aria-controls", "mount-" + app.id);
+    b.setAttribute("title", app.title);
+    b.setAttribute("aria-label", app.title);
+    b.setAttribute("data-app", app.id);
+    b.tabIndex = -1;
+    b.style.setProperty("--accent", app.accent);
+    const dot = document.createElement("span");
+    dot.className = "dot";
+    dot.setAttribute("aria-hidden", "true");
+    if (app.image) b.classList.add("has-art");
+    b.append(app.image ? artwork(app.image) : icon(app.icon), dot);
+    b.addEventListener("click", () => select(app.id));
+    b.addEventListener("focus", () => { focusIdx = i; });
+    return { tile: b, dot: dot };
+  }
+
+  function fail(m, why) {
+    m.failed = true;
+    m.dot.setAttribute("data-status", "error");
+    const p = document.createElement("p");
+    p.className = "shell-failed";
+    p.textContent = m.title + " could not start (" + why + "). The other apps keep running.";
+    (m.root || m.host).append(p);
+  }
+
+  function mount(id) {
+    const m = mods[id];
+    if (!m || m.mounted) return;
+    m.mounted = true;
+    m.root = m.host.attachShadow({ mode: "open" });
+    if (styles[id]) {
+      const st = document.createElement("style");
+      if (NONCE) st.setAttribute("nonce", NONCE);
+      st.textContent = styles[id];
+      m.root.append(st);
+    }
+    const tpl = document.getElementById("tpl-" + id);
+    if (tpl) m.root.append(tpl.content.cloneNode(true));
+    const def = defs[id];
+    if (!def) {
+      fail(m, "its script did not load");
+      return;
+    }
+    try {
+      def.call(undefined, m.root, m.api);
+    } catch (e) {
+      report(id, "mount", e);
+      fail(m, "its script failed");
+    }
+  }
+
+  function paintTiles() {
+    order.forEach((id, i) => {
+      const m = mods[id];
+      const on = id === selected;
+      m.tile.setAttribute("aria-selected", on ? "true" : "false");
+      m.tile.tabIndex = on ? 0 : -1;
+      if (on) focusIdx = i;
+    });
+  }
+
+  function show(id) {
+    const next = mods[id];
+    const prev = mods[selected];
+    if (!next || next === prev) return false;
+    if (!next.mounted) mount(id);
+    next.host.style.display = "block";
+    if (prev) prev.host.style.display = "none";
+    selected = id;
+    paintTiles();
+    if (prev) fire(prev, prev.hide, "onHide");
+    fire(next, next.show, "onShow");
+    return true;
+  }
+
+  // select switches app (pure show/hide of live DOM) and tells Go, which saves the choice.
+  function select(id) {
+    if (!show(id)) return false;
+    const fn = window["shell.select"];
+    if (typeof fn === "function") {
+      try {
+        Promise.resolve(fn(id)).catch((e) => report("shell", "select", e));
+      } catch (e) {
+        report("shell", "select", e);
+      }
+    }
+    return true;
+  }
+
+  function focusTile(i) {
+    focusIdx = i;
+    order.forEach((id, j) => { mods[id].tile.tabIndex = j === i ? 0 : -1; });
+    mods[order[i]].tile.focus();
+  }
+
+  function onBarKey(e) {
+    const n = order.length;
+    if (!n || e.ctrlKey || e.metaKey || e.altKey) return;
+    let i;
+    switch (e.key) {
+      case "ArrowDown": i = (focusIdx + 1) % n; break;
+      case "ArrowUp": i = (focusIdx - 1 + n) % n; break;
+      case "Home": i = 0; break;
+      case "End": i = n - 1; break;
+      case "Enter":
+      case " ":
+      case "Spacebar":
+        e.preventDefault();
+        select(order[focusIdx]);
+        return;
+      default:
+        return;
+    }
+    e.preventDefault();
+    focusTile(i);
+  }
+
+  function onGlobalKey(e) {
+    const n = order.length;
+    if (!n || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if (e.key === "Tab") {
+      e.preventDefault();
+      const i = order.indexOf(selected);
+      select(order[(i + (e.shiftKey ? n - 1 : 1)) % n]);
+      return;
+    }
+    if (!e.shiftKey && /^[1-9]$/.test(e.key)) {
+      const id = order[Number(e.key) - 1];
+      if (!id) return;
+      e.preventDefault();
+      select(id);
+    }
+  }
+
+  // later runs fn after the first paint: next animation frame, then idle time (or a zero timeout).
+  function later(fn) {
+    const idle = () => (typeof window.requestIdleCallback === "function" ? window.requestIdleCallback(fn, { timeout: 500 }) : setTimeout(fn, 0));
+    if (typeof window.requestAnimationFrame === "function") window.requestAnimationFrame(idle);
+    else idle();
+  }
+
+  function push(id, channel, value) {
+    const m = mods[id];
+    if (booted && order.length && !m) return; // not an app of this page
+    const hs = m && m.mounted ? m.handlers[channel] : null;
+    if (hs && hs.length) {
+      hs.slice().forEach((fn) => deliver(m, fn, value, channel));
+      return;
+    }
+    (inbox[id] = inbox[id] || Object.create(null))[channel] = value; // latest wins until a handler asks
+  }
+
+  function setStatus(id, status) {
+    const m = mods[id];
+    if (!m) return;
+    m.dot.setAttribute("data-status", m.failed ? "error" : String(status));
+  }
+
+  async function boot() {
+    if (booted) return;
+    booted = true;
+    let st;
+    try {
+      st = await window["shell.state"]();
+    } catch (e) {
+      report("shell", "state", e);
+      const p = document.createElement("p");
+      p.className = "fatal";
+      p.textContent = "The app bar could not load. Restart the app.";
+      $("content").append(p);
+      return;
+    }
+    const list = ((st && st.apps) || []).slice().sort((a, b) => a.order - b.order);
+    const bar = $("bar");
+    const content = $("content");
+    list.forEach((app, i) => {
+      const host = document.createElement("div");
+      host.className = "mount";
+      host.id = "mount-" + app.id;
+      host.setAttribute("role", "tabpanel");
+      host.setAttribute("aria-labelledby", "tile-" + app.id);
+      host.style.display = "none";
+      content.append(host);
+      const t = makeTile(app, i);
+      bar.append(t.tile);
+      const m = { id: app.id, title: app.title, host: host, tile: t.tile, dot: t.dot, root: null, mounted: false, failed: false, handlers: Object.create(null), show: [], hide: [] };
+      m.api = makeApi(m);
+      mods[app.id] = m;
+      order.push(app.id);
+      setStatus(app.id, app.status);
+    });
+    bar.addEventListener("keydown", onBarKey);
+    document.addEventListener("keydown", onGlobalKey, true);
+    if (!order.length) return;
+    show(mods[st.selected] ? st.selected : order[0]); // mounted before first paint
+    later(() => order.forEach(mount)); // the rest right after it: every app is live from launch
+  }
+
+  Object.defineProperty(window, "__shell", {
+    // mounted(): ids whose mount ran without failing, in tile order (a fresh array; used by --selftest)
+    value: Object.freeze({ register, style, push, setStatus, boot, select, selected: () => selected,
+      mounted: () => order.filter((id) => mods[id].mounted && !mods[id].failed) }),
+    writable: false,
+    configurable: false,
+    enumerable: true,
+  });
+})();
+</script><script nonce="FIXTURE-NONCE">window.__shell.style("scout", ":host{margin:0;color-scheme:light dark;--bg:#fafafa;--fg:#1d1d1f;--mut:#6b6b70;--line:#d8d8dc;--acc:#a3122a;--ok:#1f8a4c;--warn:#b7791f;--err:#c0262d;display:block;min-height:100%;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}\r\n@media (prefers-color-scheme:dark){:host{--bg:#18181a;--fg:#ececee;--mut:#9a9aa0;--line:#38383d;--acc:#e0455b;--ok:#4cc380;--warn:#e0a63a;--err:#ff6b73}}\r\n*{box-sizing:border-box}\r\nmain{max-width:720px;margin:0 auto;padding:1.5rem 1.5rem 2rem}\r\nh1{font-size:1.3rem;margin:.2rem 0 1rem;color:var(--acc)}\r\nh2{font-size:1rem;margin:1.4rem 0 .5rem}\r\nlabel{display:block;margin:.6rem 0;color:var(--mut)}\r\ninput,select{display:block;width:100%;margin-top:.2rem;padding:.4rem .5rem;border:1px solid var(--line);border-radius:4px;background:transparent;color:var(--fg);font:inherit}\r\n.row{display:flex;gap:.4rem;align-items:center}.row input{margin-top:0}\r\nbutton{padding:.4rem .9rem;border:1px solid var(--acc);border-radius:4px;background:var(--acc);color:#fff;font:inherit;cursor:pointer}\r\nbutton.secondary,#test,#pick{background:transparent;color:var(--acc)}\r\nbutton:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}\r\n.buttons{display:flex;gap:.5rem;margin:.8rem 0}\r\n.line{display:flex;align-items:center;gap:.5rem}.line #reason{color:var(--mut)}\r\n.dot{width:.7rem;height:.7rem;border-radius:50%;background:var(--mut)}\r\n.dot.uploading{background:var(--ok)}.dot.watching,.dot.connecting{background:var(--warn)}.dot.error{background:var(--err)}\r\n.counters{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:.6rem;margin:.8rem 0}\r\n.counters dt{color:var(--mut);font-size:.8rem}.counters dd{margin:0;font-size:1.1rem;font-variant-numeric:tabular-nums}\r\n#msg.bad{color:var(--err)}#msg.good{color:var(--ok)}\r\n.file{color:var(--mut);font-size:.8rem}\r\n#activity{list-style:none;margin:0;padding:0;font:12px/1.5 ui-monospace,monospace;color:var(--mut);max-height:16rem;overflow:auto}\r\n.keyfield{display:flex;gap:.4rem;align-items:center}\r\n.keyfield input{flex:1}\r\n.keyfield button{background:none;border:1px solid currentColor;border-radius:4px;cursor:pointer;padding:.2rem .4rem}\r\n.keyfield svg{width:1.1rem;height:1.1rem;display:block}\r\n");
+window.__shell.register("scout", function (root, api) {
+"use strict";
+// Crimson Scout's page as a shell module: this is the body of function (root, api) (docs/plans/merge-apps.md
+// section 10). The DOM is reached only through api.$ (the shadow root) and Go only through api.call ("scout.<name>").
+// The status poll never stops: Scout keeps uploading while another app is shown, and its page stays current.
+const POLL_MS = 1000;
+const LABELS = { idle: "Idle", connecting: "Connecting", watching: "Watching", uploading: "Uploading", paused: "Paused", error: "Problem" };
+const EXTRA = ["logs_dir", "upload_interval_ms"];
+const $ = api.$;
+let key = null;
+let running = false;
+
+function say(text, good) {
+  const m = $("msg");
+  m.textContent = text || "";
+  m.className = text ? (good ? "good" : "bad") : "";
+}
+
+function ago(ms) {
+  if (!ms) return "never";
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  return s < 60 ? s + " s ago" : Math.round(s / 60) + " min ago";
+}
+
+function render(st) {
+  running = st.running;
+  $("state").textContent = LABELS[st.state] || st.state;
+  $("dot").className = "dot " + st.state;
+  $("reason").textContent = st.reason ? " — " + st.reason : "";
+  $("toggle").textContent = running ? "Stop" : "Start";
+  $("c-lines").textContent = st.lines;
+  $("c-contacts").textContent = st.contacts;
+  $("c-sent").textContent = st.pingsSent;
+  $("c-queued").textContent = st.queued + (st.dropped ? " (" + st.dropped + " dropped)" : "");
+  $("c-last").textContent = ago(st.lastSuccess);
+  const ul = $("activity");
+  ul.textContent = "";
+  for (const line of st.activity.slice().reverse()) {
+    const li = root.ownerDocument.createElement("li");
+    li.textContent = line;
+    ul.append(li);
+  }
+}
+
+async function poll() {
+  try { render(await api.call("getStatus")); } catch (e) { /* the window is closing; try again next time */ }
+}
+
+// One poll at a time, the next one a second after the last ended; never paused (also while hidden).
+async function loop() {
+  await poll();
+  setTimeout(loop, POLL_MS);
+}
+
+function form() {
+  const extra = {};
+  for (const k of EXTRA) extra[k] = $(k).value;
+  return { serverUrl: $("serverUrl").value, caFile: $("caFile").value, ruleset: $("ruleset").value, extra, apiKey: key ? key.newKey() : null };
+}
+
+async function save() {
+  const r = await api.call("saveSettings", form());
+  say(r.ok ? "Saved." : r.message, r.ok);
+  return r.ok;
+}
+
+async function load() {
+  const v = await api.call("loadSettings");
+  $("serverUrl").value = v.serverUrl;
+  $("caFile").value = v.caFile;
+  $("ruleset").value = v.ruleset;
+  for (const k of EXTRA) $(k).value = v.extra[k] || "";
+  $("file").textContent = "Saved in " + v.file;
+  key = window.__app.keyfield.mount("keyHost", { hasKey: v.hasKey, mask: v.keyMask, reveal: () => api.call("revealKey") }, { $: $ });
+  if (!$("logs_dir").value) $("logs_dir").value = await api.call("defaultLogsDir");
+}
+
+async function toggle() {
+  if (running) { await api.call("stop"); return poll(); }
+  if (!(await save())) return;
+  const r = await api.call("start");
+  if (!r.ok) say(r.message, false);
+  return poll();
+}
+
+$("toggle").addEventListener("click", toggle);
+$("save").addEventListener("click", save);
+$("test").addEventListener("click", async () => {
+  if (!(await save())) return;
+  say("Checking...", true);
+  const r = await api.call("testConnection");
+  say(r.ok ? "Connected." : r.message, r.ok);
+});
+$("pick").addEventListener("click", async () => {
+  const p = await api.call("pickFolder");
+  if (p) $("logs_dir").value = p;
+});
+// Generate key: the first click asks for confirmation (it revokes the current key), the second one does it.
+let genArmed = null;
+$("genkey").addEventListener("click", async () => {
+  const b = $("genkey");
+  if (!genArmed) {
+    b.textContent = "Click again: this revokes your current key";
+    genArmed = setTimeout(() => { genArmed = null; b.textContent = "Generate key"; }, 5000);
+    return;
+  }
+  clearTimeout(genArmed); genArmed = null; b.textContent = "Generate key";
+  if (!(await save())) return;
+  say("Generating...", true);
+  const r = await api.call("generateKey");
+  say(r.ok ? r.message : r.message, r.ok);
+  if (r.ok) await load();
+});
+load().catch(() => say("Could not load the settings.", false)).then(loop);
+
+});
+</script><script nonce="FIXTURE-NONCE">window.__shell.style("ledger", ".fake{padding:16px}h1{color:#b91c1c}");
+window.__shell.register("ledger", function (root, api) {
+"use strict";
+const field = api.$("field");
+const out = api.$("out");
+const shows = api.$("shows");
+const hides = api.$("hides");
+const tick = api.$("tick");
+let nShow = 0, nHide = 0;
+api.onShow(() => { nShow++; shows.textContent = String(nShow); });
+api.onHide(() => { nHide++; hides.textContent = String(nHide); });
+api.on("tick", (v) => { tick.textContent = String(v.n); });
+api.$("pingBtn").addEventListener("click", () => {
+  api.call("ping", field.value).then((r) => { out.textContent = r; }, (e) => { out.textContent = "error: " + e.message; });
+});
+api.$("slowBtn").addEventListener("click", () => { api.call("slow", 21).then((r) => { out.textContent = String(r); }); });
+api.$("boomBtn").addEventListener("click", () => { api.call("boom").catch((e) => { out.textContent = "error: " + e.message; }); });
+api.ns.mounts = (api.ns.mounts || 0) + 1;
+api.ns.shown = () => api.shown();
+
+});
+</script><script nonce="FIXTURE-NONCE">window.__shell.boot();</script></body></html>

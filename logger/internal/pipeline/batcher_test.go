@@ -146,3 +146,51 @@ func TestBatcher_KillsRideAlongWithCharts(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBatcher_DerivesSourceFromTheLogOwner(t *testing.T) {
+	b := NewBatcher(BatcherOptions{SourceSeed: "k3f9a2x1", Ruleset: "auto", MaxContacts: 200, Rand: zeroRand()})
+	if got, want := b.Source(), domain.FallbackSource("k3f9a2x1"); got != want {
+		t.Fatalf("before the owner is seen: got %q want %q", got, want)
+	}
+	b2 := NewBatcher(BatcherOptions{Source: "fixed", Ruleset: "auto", MaxContacts: 200, Rand: zeroRand()})
+	if b2.Source() != "fixed" {
+		t.Fatalf("fixed source ignored: %q", b2.Source())
+	}
+}
+
+func hitEv(sec int, guid string) parser.Event {
+	return parser.Event{Time: t0.Add(time.Duration(sec) * time.Second), Type: "SPELL_DAMAGE",
+		Src: parser.Unit{GUID: "Player-1-0000AAAA", Name: "Me-Realm-PvP-US", Flags: 0x511}, Dst: parser.Unit{GUID: guid, Flags: 0xa28},
+		Info: &parser.Info{GUID: "Player-1-0000AAAA", X: -5000, Y: 0, MapID: 1426, HasPos: true}}
+}
+
+func TestBatcher_StampsTheLayerOnPingFixesAndKills(t *testing.T) {
+	b := newBatcher("auto")
+	b.Apply(mapEv())
+	boar := "Creature-0-6835-0-11-1397-0000F38640"
+	b.Apply(hitEv(1, boar))
+	pings, _ := b.Flush(t0)
+	if len(pings) == 0 || pings[0].Layer != "" {
+		t.Fatalf("a single sighting must not set a layer: %+v", pings)
+	}
+	b.Apply(hitEv(2, boar))
+	b.Apply(hitEv(3, boar))
+	pings, err := b.Flush(t0.Add(time.Minute))
+	if err != nil || len(pings) == 0 {
+		t.Fatalf("flush: %v %d", err, len(pings))
+	}
+	p := pings[0]
+	if p.Layer != "6835-11" || b.Layer() != "6835-11" {
+		t.Fatalf("ping layer %q", p.Layer)
+	}
+	for _, c := range p.Contacts {
+		for _, f := range c.Fixes {
+			if f.Layer != "6835-11" {
+				t.Fatalf("fix layer %q", f.Layer)
+			}
+		}
+	}
+	if err := domain.ValidatePing(p, t0.Add(time.Minute)); err != nil {
+		t.Fatalf("invalid ping: %v", err)
+	}
+}

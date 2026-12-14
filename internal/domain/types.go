@@ -50,6 +50,8 @@ type Fix struct {
 	X     float64 `json:"x"`
 	Y     float64 `json:"y"`
 	Kind  FixKind `json:"kind"`
+	// Layer is the scout's layer when the fix was seen, "<serverId>-<zoneUid>"; empty when unknown.
+	Layer string `json:"layer,omitempty"`
 }
 
 // Contact is a tracked player with its recent fixes.
@@ -78,6 +80,7 @@ type Kill struct {
 	Killer string `json:"killer"`
 	Victim string `json:"victim"`
 	MapID  int    `json:"mapId"`
+	Layer  string `json:"layer,omitempty"`
 }
 
 // Ping is one uploaded batch (POST /v1/pings body).
@@ -89,6 +92,8 @@ type Ping struct {
 	Contacts []Contact `json:"contacts"`
 	Charts   []Chart   `json:"charts"`
 	Kills    []Kill    `json:"kills"`
+	// Layer is the scout's current layer; the server copies it onto fixes and kills that carry none.
+	Layer string `json:"layer,omitempty"`
 }
 
 // SweepContact is one contact in a GET /v1/sweep response: its latest fix flattened.
@@ -101,6 +106,17 @@ type SweepContact struct {
 	X        float64  `json:"x"`
 	Y        float64  `json:"y"`
 	Kind     FixKind  `json:"kind"`
+	Layer    string   `json:"layer,omitempty"`
+}
+
+// LayerInfo is one layer seen on a ruleset (GET /v1/layers). Label is "Layer N", numbered per server in the order
+// the layers were first seen, and never changes.
+type LayerInfo struct {
+	Key       string `json:"key"`
+	Label     string `json:"label"`
+	Contacts  int    `json:"contacts"`
+	FirstSeen int64  `json:"firstSeen"`
+	LastSeen  int64  `json:"lastSeen"`
 }
 
 // KillTotal is one row of a GET /v1/bounty ranking.

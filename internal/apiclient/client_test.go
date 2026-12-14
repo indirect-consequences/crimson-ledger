@@ -370,3 +370,33 @@ func FuzzDecodeResponse(f *testing.F) {
 		_ = decodeJSON(b, &tr)
 	})
 }
+
+func TestGenerateKey_PostsTheScopeAndNeverRetriesADailyLimit(t *testing.T) {
+	calls := 0
+	c, sl := newTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var in map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if r.Method != "POST" || r.URL.Path != "/v1/keys/self" || in["scope"] != "view" || in["label"] != "me" {
+			t.Errorf("request %s %s %v", r.Method, r.URL.Path, in)
+		}
+		if calls == 1 {
+			writeJSON(w, 201, GeneratedKey{KeyID: "newkey01", Key: "clk_v_newkey01_" + strings.Repeat("B", 43), Scope: "view", NextAllowedAt: 5})
+			return
+		}
+		w.Header().Set("Retry-After", "30")
+		writeJSON(w, 429, map[string]any{"error": map[string]any{"code": "key_rate_limited", "message": "one a day"}})
+	}))
+	g, err := c.GenerateKey(context.Background(), "view", "me")
+	if err != nil || g.KeyID != "newkey01" || g.NextAllowed().UnixMilli() != 5 {
+		t.Fatalf("%+v %v", g, err)
+	}
+	_, err = c.GenerateKey(context.Background(), "view", "me")
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Code != "key_rate_limited" {
+		t.Fatalf("want key_rate_limited, got %v", err)
+	}
+	if calls != 2 || len(sl.got) != 0 {
+		t.Fatalf("a 429 on key generation must not be retried: calls=%d sleeps=%v", calls, sl.got)
+	}
+}

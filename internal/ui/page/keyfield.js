@@ -8,13 +8,23 @@
 
   /**
    * Mount the masked API-key field. The real key never enters the DOM until reveal() resolves.
-   * @param {Element} host container element
+   * Root-aware (shell modules mount into a shadow root): host may be an id, looked up with env.$ (pass the shell's
+   * api.$) or env.root.getElementById, else document.getElementById. Elements are created with env.doc, else the
+   * host's ownerDocument, else document.
+   * @param {Element|string} host container element, or its id
    * @param {{hasKey:boolean, mask:string, reveal:function():Promise<string>}} o
-   * @param {{doc?:Document, setTimeout?:Function, clearTimeout?:Function}} [env] test seams
+   * @param {{$?:function(string):Element, root?:{getElementById:Function}, doc?:Document, setTimeout?:Function, clearTimeout?:Function}} [env]
    * @returns {{remask:function(), newKey:function():(string|null), input:Element}}
    */
   function mount(host, o, env) {
-    const e = Object.assign({ doc: document, setTimeout: setTimeout.bind(globalThis), clearTimeout: clearTimeout.bind(globalThis) }, env);
+    env = env || {};
+    if (typeof host === "string") {
+      const id = host;
+      host = env.$ ? env.$(id) : (env.root || document).getElementById(id);
+      if (!host) throw new Error("keyfield: no element #" + id);
+    }
+    const e = Object.assign({ setTimeout: setTimeout.bind(globalThis), clearTimeout: clearTimeout.bind(globalThis) }, env);
+    e.doc = env.doc || host.ownerDocument || document;
     const input = e.doc.createElement("input");
     const btn = e.doc.createElement("button");
     const state = { revealed: false, timer: null, edited: false };

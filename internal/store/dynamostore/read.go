@@ -338,3 +338,9 @@ func parseSKInt(sk string) int64 {
 	_, _ = fmt.Sscanf(head, "%d", &n)
 	return n
 }
+
+// Layers is not stored in DynamoDB yet (docs/plans/go-layers.md: the DynamoDB layer table is a later step), so no
+// layer is ever listed. Sweeps ignore the layer filter there for the same reason.
+func (s *Store) Layers(_ context.Context, _ domain.Ruleset) ([]domain.LayerInfo, error) {
+	return []domain.LayerInfo{}, nil
+}

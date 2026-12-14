@@ -9,6 +9,8 @@ that a subagent can be given *only that file plus the PLAN.md sections it names*
 
 Status of the plan: **T00-T11 done except everything that needs a real AWS account (T09 and T10 Follow-ups)** (govulncheck needs a newer Go 1.25.x patch toolchain; repo-wide lint debt in T03/T04 code is F08-1), T11 done (API client), T12 done in code (UI shell; real-window PoCs 1-3, 5, 6, 8, 9 still open, see its PoC log), T13 done in code except real-window run and open PoCs/coverage (see its Follow-ups F13-1..6), T14 done in code (viewer: poller, maps, bindings, page; see its Follow-ups F14-1..6), T15 done (Dockerfiles, compose, smoke; trivy/arm64 PoCs open, see F15-1..4), T16 done in code (selftest flag, package.sh, CI config, install/ops docs; macOS, Windows, distro-container and real-window PoCs open, see its PoC log), T17 harnesses done (`internal/testkit`, `faultapi`; PoCs 1, 2, 6, 7, `make test-matrix` and migration of old helpers open, see F17-1..8), T18 done in code for the local target (A/B/C green, shuffled twice; AWS half, A19, kin-openapi/Schemathesis open, see F18-1..8; F18-3 is a contract inconsistency to decide), T19 started: local bad-actor suite green for classes 1-5 except X106/X107/X505 and most of 8 (`make abuse-local`; X601-X605 done against apiclient; AWS, logger/viewer MITM, timing, scanners open, see F19-1..5), next finish T19 then T20. Date written: 2026-11-17.
 
+Status update 2026-12-13 (one-app merge, [plans/merge-apps.md](plans/merge-apps.md)): M0-M4 and M6 (packaging, docs) done, M5 wiring lands with it. The product is one executable `crimson` (`shell/cmd/crimson`: left app bar, Scout default, Ledger; both always live) plus the server tools `crimson-api` and `crimson-db`. The `crimson-ledger` / `crimson-scout` launchers and `lib/*-ui` binaries are gone from the build and the release (the archive keeps the `crimson-ledger-<v>-<plat>` name). `VERSION` is 1.3.0 (not tagged). On Linux a missing WebKitGTK now shows the system loader error instead of the launcher's exit-78 message (accepted). Open: M7 real-window check. Where sections 2, 3 and 9 below describe the launcher + UI split, they describe 1.2 and older.
+
 ---------------------------------------------------------------------------------------------------------
 
 ## 0. Reading order for a subagent
@@ -98,7 +100,7 @@ headers; release builds pass `-tags webview`.
 
 Fixed *and tested* behaviours (see T12):
 
-* **Launcher + UI split.** `crimson-ledger` (launcher) is pure Go (`CGO_ENABLED=0`) and starts first. It checks
+* **Launcher + UI split** (1.2 and older; replaced in 1.3 by the single `crimson` executable, see plans/merge-apps.md D6). `crimson-ledger` (launcher) is pure Go (`CGO_ENABLED=0`) and starts first. It checks
   for the libraries with `dlopen` (Linux), the registry (Windows) or the OS version (macOS). Only if they are
   present does it start the sibling `lib/crimson-ledger-ui`. This is required because a cgo binary dies in the
   dynamic loader with an unreadable message *before* any of our code runs. The same pair exists for `crimson-scout`.
@@ -328,7 +330,7 @@ reserved concurrency cap, Budget alarm.
 
 ## 9. Required system libraries (end users and builders)
 
-**Run (end users).** Missing ones are detected by the launcher and reported (D5).
+**Run (end users).** Missing ones are detected by the launcher and reported (D5). Since 1.3 (single cgo `crimson`) a missing Linux library is reported by the system loader before the app starts; `INSTALL.md` explains it and `scripts/doc-test.sh` asserts it.
 
 | OS | Required to run | Install |
 |---|---|---|

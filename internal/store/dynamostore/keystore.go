@@ -121,3 +121,11 @@ func keyFromItem(it item) store.KeyRecord {
 	}
 	return r
 }
+
+// Rotate is not implemented for DynamoDB yet (docs/plans/go-keys.md): self-service keys need the SQLite store.
+func (k keyStore) Rotate(context.Context, store.RotateInput) error { return store.ErrUnsupported }
+
+// History is not implemented for DynamoDB yet.
+func (k keyStore) History(context.Context) ([]store.KeyHistoryRecord, error) {
+	return nil, store.ErrUnsupported
+}

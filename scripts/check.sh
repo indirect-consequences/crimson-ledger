@@ -50,11 +50,11 @@ hits="$(grep -rniE --include='*.go' '(log|fmt)\.(Printf|Println|Sprintf).*(apike
 [ -z "$hits" ] || fail "possible secret in a log/format call; use secret.Redact: $hits"
 hits="$(grep -rn --include='*.go' 'ListenAndServe(' . \
   | grep -v -e '_test\.go' -e 'scripts/poc/' -e 'api/cmd/crimson-api/' || true)"
-[ -z "$hits" ] || fail "only crimson-api may listen; viewer/logger must not host a site: $hits"
+[ -z "$hits" ] || fail "only crimson-api may listen; the desktop app (crimson) must not host a site: $hits"
 
 step "no local website in UI apps"
-hits="$(grep -rnE --include='*.go' 'net/http/httptest|http\.ListenAndServe|net\.Listen' viewer logger internal/ui 2>/dev/null \
+hits="$(grep -rnE --include='*.go' 'net/http/httptest|http\.ListenAndServe|net\.Listen' viewer logger shell internal/ui 2>/dev/null \
   | grep -v '_test\.go' || true)"
-[ -z "$hits" ] || fail "viewer/logger/ui must not open a listening socket: $hits"
+[ -z "$hits" ] || fail "viewer/logger/shell/ui must not open a listening socket: $hits"
 
 echo; echo "CHECK OK ($PKG, coverage ${pct}%)"

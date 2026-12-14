@@ -10,12 +10,15 @@ import (
 // Option tunes the suite for an implementation's capabilities.
 type Option func(*config)
 
-type config struct{ noPrune bool }
+type config struct{ noPrune, noLayers bool }
+
+// NoLayers skips rule 14 for stores that do not keep layers yet (DynamoDB).
+func NoLayers() Option { return func(c *config) { c.noLayers = true } }
 
 // NoPrune skips rule 11 for stores whose retention is done elsewhere (DynamoDB TTL).
 func NoPrune() Option { return func(c *config) { c.noPrune = true } }
 
-// Run executes the 13 contract rules against stores made by newStore. Each rule gets a fresh store.
+// Run executes the 14 contract rules against stores made by newStore. Each rule gets a fresh store.
 func Run(t *testing.T, newStore func(t *testing.T, clock *FakeClock) store.Store, opts ...Option) {
 	var cfg config
 	for _, o := range opts {
@@ -38,11 +41,15 @@ func Run(t *testing.T, newStore func(t *testing.T, clock *FakeClock) store.Store
 		{"rule_11_prune_old_data", rule11Prune},
 		{"rule_12_cancelled_context_writes_nothing", rule12Cancel},
 		{"rule_13_concurrent_equals_serial", rule13Concurrency},
+		{"rule_14_layers_stored_labelled_and_filtered", rule14Layers},
 	}
 	for _, r := range rules {
 		t.Run(r.name, func(t *testing.T) {
 			if cfg.noPrune && r.name == "rule_11_prune_old_data" {
 				t.Skip("store opted out of Prune")
+			}
+			if cfg.noLayers && r.name == "rule_14_layers_stored_labelled_and_filtered" {
+				t.Skip("store does not keep layers yet")
 			}
 			clock := NewFakeClock()
 			s := newStore(t, clock)

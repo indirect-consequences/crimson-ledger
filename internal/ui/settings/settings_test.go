@@ -112,18 +112,65 @@ func TestTestConnection_UsesApiclient(t *testing.T) {
 	}
 }
 
+type fakeKeyMaker struct {
+	g   apiclient.GeneratedKey
+	err error
+	got string
+}
+
+func (f *fakeKeyMaker) GenerateKey(_ context.Context, scope, _ string) (apiclient.GeneratedKey, error) {
+	f.got = scope
+	return f.g, f.err
+}
+
+func TestGenerateKey_SavesTheNewKeyAndNeverReturnsIt(t *testing.T) {
+	t.Setenv(config.HomeEnv, t.TempDir())
+	const newKey = "clk_v_zzzzzzzz_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde"
+	fk := &fakeKeyMaker{g: apiclient.GeneratedKey{KeyID: "zzzzzzzz", Key: newKey}}
+	b := &Bindings{B: ViewerBackend{}, Scope: "view", NewKeyMaker: func(apiclient.Options) (KeyMaker, error) { return fk, nil }}
+	r, err := b.GenerateKey()
+	if err != nil || !r.OK || strings.Contains(r.Message, newKey) || fk.got != "view" {
+		t.Fatalf("%+v %v scope=%q", r, err, fk.got)
+	}
+	if got, _ := b.RevealKey(); got != newKey {
+		t.Fatalf("stored key = %q", got)
+	}
+}
+
+func TestGenerateKey_Failures(t *testing.T) {
+	t.Setenv(config.HomeEnv, t.TempDir())
+	for name, tc := range map[string]struct {
+		err  error
+		want string
+	}{
+		"daily limit":    {&apiclient.APIError{Status: 429, Code: "key_rate_limited"}, "one key per day"},
+		"disabled":       {&apiclient.APIError{Status: 403, Code: "self_keys_disabled"}, "does not hand out keys"},
+		"network":        {errors.New("down"), "could not generate"},
+		"key in message": {errors.New("x clk_v_zzzzzzzz_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcde"), "[redacted]"},
+	} {
+		b := &Bindings{B: ViewerBackend{}, Scope: "view", NewKeyMaker: func(apiclient.Options) (KeyMaker, error) { return &fakeKeyMaker{err: tc.err}, nil }}
+		r, err := b.GenerateKey()
+		if err != nil || r.OK || !strings.Contains(r.Message, tc.want) {
+			t.Errorf("%s: %+v %v", name, r, err)
+		}
+	}
+	if r, _ := (&Bindings{B: ViewerBackend{}}).GenerateKey(); r.OK {
+		t.Error("an app without a key scope must not generate keys")
+	}
+}
+
 func TestLoggerBackend_RoundTrip(t *testing.T) {
 	t.Setenv(config.HomeEnv, t.TempDir())
 	b := &Bindings{B: LoggerBackend{}}
 	v, err := b.LoadSettings()
-	if err != nil || v.Extra["source_name"] == "" || v.File != "~/.crimson-ledger/logger.json" {
+	if err != nil || v.Extra["upload_interval_ms"] == "" || v.File != "~/.crimson-ledger/logger.json" {
 		t.Fatalf("%+v %v", v, err)
 	}
-	v.Extra["source_name"] = "raid-pc"
+	v.Extra["logs_dir"] = "E:/wow/Logs"
 	if r, _ := b.SaveSettings(Input{Form: v.Form}); !r.OK {
 		t.Fatalf("%+v", r)
 	}
-	if v2, _ := b.LoadSettings(); v2.Extra["source_name"] != "raid-pc" {
+	if v2, _ := b.LoadSettings(); v2.Extra["logs_dir"] != "E:/wow/Logs" {
 		t.Fatal("not saved")
 	}
 }

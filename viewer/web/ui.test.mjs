@@ -1,4 +1,5 @@
-// Every control of the viewer page, driven through a small DOM against the real scripts (see domfake.mjs).
+// Every control of the Ledger module, mounted in an open shadow root like the shell does and driven through a small DOM
+// against the real scripts (see domfake.mjs).
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -23,12 +24,12 @@ function api(over = {}) {
   return {
     getView: { ruleset: "pvp", orientation: "std", selectedMap: 0, configured: true, showHistory: true },
     getAppearance: () => structuredClone(AP),
-    connect: { ok: true }, getCharts: { ok: true, charts: [{ mapId: 1, zone: "Elwynn Forest" }, { mapId: 2, zone: "Durotar" }, { mapId: 3, zone: "Tirisfal" }] },
-    getMap: { ok: false }, setVisible: true, saveView: { ok: true }, copyTarget: (n) => ({ ok: true, message: "/target " + n }),
+    connect: { ok: true }, getLayers: { ok: true, layers: [{ key: "6835-11", label: "Layer 1", contacts: 2 }, { key: "6835-12", label: "Layer 2", contacts: 1 }] }, getCharts: { ok: true, charts: [{ mapId: 1, zone: "Elwynn Forest" }, { mapId: 2, zone: "Durotar" }, { mapId: 3, zone: "Tirisfal" }] },
+    getMap: { ok: false }, saveView: { ok: true }, copyTarget: (n) => ({ ok: true, message: "/target " + n }),
     search: { ok: true, players: [{ guid: G(1), name: "Mc Cheeki" }, { guid: G(3), name: "Bandit" }] }, getBounty: { ok: true, ranking: [{ guid: G(1), name: "Mc Cheeki", kills: 12 }, { guid: G(2), name: "Friend", kills: 3 }] },
     getTrail: (g) => trail(g === G(3) ? "Bandit" : "Mc Cheeki"), setRuleset: { ok: true },
     loadSettings: () => structuredClone(settingsView), saveSettings: { ok: true }, saveAppearance: { ok: true },
-    resetAppearance: () => structuredClone(AP), testViewer: { ok: true, message: "Server reachable, key accepted." }, revealKey: "the-real-key",
+    resetAppearance: () => structuredClone(AP), testViewer: { ok: true, message: "Server reachable, key accepted." }, revealKey: "the-real-key", getWowStatus: { found: true, dir: "C:/WoW", products: ["_retail_"] }, generateKey: { ok: true, message: "New key saved. The old one no longer works." },
     ...over,
   };
 }
@@ -48,7 +49,7 @@ const at = (c) => [400 + (c.x - 50) * 6, 300 + (c.y - 50) * 6];
 test("start: loads view, look, connects and fetches charts; the radar view is shown, settings hidden", async () => {
   const p = await boot(api());
   await p.settle();
-  assert.deepEqual(p.calls.map((c) => c[0]).slice(0, 2).sort(), ["getAppearance", "getView"]);
+  assert.deepEqual(p.calls.map((c) => c[0]).slice(0, 3).sort(), ["getAppearance", "getView", "getWowStatus"]);
   for (const n of ["connect", "getCharts"]) assert.equal(p.called(n).length, 1, n);
   assert.equal(p.$("radarView").hidden, false);
   assert.equal(p.$("settingsView").hidden, true);
@@ -304,8 +305,8 @@ test("canvas: dragging pans without selecting; the wheel zooms and is not left t
 });
 test("canvas: the world map option switches the view and an empty spot shows no tooltip", async () => {
   const p = await started();
-  p.change("mapSel", String(p.win.__app.world.WORLD)); p.frame();
-  assert.equal(p.$("mapSel").value, String(p.win.__app.world.WORLD));
+  p.change("mapSel", String(p.ns.world.WORLD)); p.frame();
+  assert.equal(p.$("mapSel").value, String(p.ns.world.WORLD));
   p.pointer("pointermove", 1, 1);
   assert.equal(p.$("tip").hidden, true);
 });
@@ -319,11 +320,12 @@ test("keyboard: H toggles trails and saves; typing h in a field does not", async
   p.key("h", { target: p.$("q") }); p.key("h", { ctrlKey: true });
   assert.equal(p.called("saveAppearance").length, n);
 });
-test("window: hiding the page pauses polling, showing resumes it", async () => {
+test("window: hiding the page never pauses polling (the merged app keeps every app live)", async () => {
   const p = await started();
   p.doc.hidden = true; p.doc.dispatchEvent(new Event("visibilitychange")); await p.settle();
-  p.doc.hidden = false; p.doc.dispatchEvent(new Event("visibilitychange")); await p.settle();
-  assert.deepEqual(p.called("setVisible").map((c) => c[1]), [false, true]);
+  p.hide(); p.show(); await p.settle();
+  assert.equal(p.win["ledger.setVisible"], undefined);
+  assert.ok(!p.calls.some((c) => c[0] === "setVisible"));
 });
 
 // ---- settings ----
@@ -345,10 +347,10 @@ test("settings: the button opens the form filled from the saved values", async (
 test("settings: the four tabs switch panes; Test connection only shows on Connection", async () => {
   const p = await inSettings();
   for (const name of ["Display", "Appearance", "About", "Connection"]) {
-    p.doc.querySelectorAll(".stabs button").find((b) => b.dataset.tab === name).click();
+    p.root.querySelectorAll(".stabs button").find((b) => b.dataset.tab === name).click();
     for (const t of ["Connection", "Display", "Appearance", "About"]) assert.equal(p.$("pane" + t).hidden, t !== name, name + "/" + t);
     assert.equal(p.$("test").hidden, name !== "Connection");
-    assert.equal(p.doc.querySelectorAll(".stabs button").find((b) => b.dataset.tab === name).getAttribute("aria-selected"), "true");
+    assert.equal(p.root.querySelectorAll(".stabs button").find((b) => b.dataset.tab === name).getAttribute("aria-selected"), "true");
   }
 });
 test("settings: Save sends the form and the look and says Saved; the key is not sent unless edited", async () => {
@@ -452,17 +454,19 @@ test("appearance tab: the colour scheme and density apply to the page immediatel
   const p = await inSettings();
   const scheme = p.$("appearanceHost").all().find((e) => e.tagName === "SELECT" && e.options.some((o) => o.value === "dark"));
   scheme.value = "dark"; scheme.dispatchEvent(new Event("change")); scheme.dispatchEvent(new Event("input"));
-  assert.equal(p.doc.documentElement.dataset.theme, "dark");
+  assert.equal(p.$("app").dataset.theme, "dark");
+  assert.equal(p.doc.documentElement.dataset.theme, undefined, "the shell's document is never themed by an app");
   const dens = p.$("appearanceHost").all().find((e) => e.tagName === "SELECT" && e.options.some((o) => o.value === "compact"));
   dens.value = "compact"; dens.dispatchEvent(new Event("change")); dens.dispatchEvent(new Event("input"));
-  assert.ok(p.doc.body.classList.contains("compact"));
+  assert.ok(p.$("app").classList.contains("compact"));
+  assert.ok(!p.doc.body.classList.contains("compact"));
 });
 test("appearance tab: Reset restores the defaults and says so", async () => {
   const p = await inSettings();
   p.$("resetLook").click(); await p.settle();
   assert.equal(p.called("resetAppearance").length, 1);
   assert.equal(p.$("msg").textContent, "Appearance reset.");
-  assert.equal(p.doc.documentElement.dataset.theme, undefined);
+  assert.equal(p.$("app").dataset.theme, undefined);
 });
 
 test("no handler threw anywhere in this run", async () => {
@@ -475,7 +479,7 @@ test("no handler threw anywhere in this run", async () => {
 // ---- every map ----
 const INDEX = JSON.parse(fs.readFileSync(new URL("../maps/index.json", import.meta.url), "utf8")).zones;
 const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-const zonesOf = async () => (await boot(api())).win.__app.world.ZONES;
+const zonesOf = async () => (await boot(api())).ns.world.ZONES;
 
 test("every map: each world.js zone has a bundled image entry under its name", async () => {
   const ZONES = await zonesOf();
@@ -550,4 +554,77 @@ test("map edges: zooming out after panning returns to the centred whole map", as
   const [x, y] = at({ x: 0, y: 0 });
   p.pointer("pointermove", x, y);
   assert.equal(p.$("tip").hidden, false, "back at zoom 1 the corner is where the centred map puts it");
+});
+
+// ---- layers ----
+const layered = () => contacts().map((c, i) => ({ ...c, layer: i < 2 ? "6835-11" : "6835-12" }));
+const layerOpts = (p) => p.$("layerSel").all().filter((o) => o.tagName === "OPTION").map((o) => o.textContent);
+
+test("layers: the dropdown lists All layers plus every layer seen", async () => {
+  const p = await started();
+  assert.deepEqual(layerOpts(p), ["All layers", "Layer 1 (2)", "Layer 2 (1)"]);
+  assert.equal(p.$("layerSel").value, "");
+});
+test("layers: choosing a layer filters the list, is saved, and All layers shows everyone again", async () => {
+  const p = await started();
+  p.update({ state: "ok", contacts: layered() }); await p.settle();
+  p.change("layerSel", "6835-12"); await p.settle();
+  assert.deepEqual(names(p).sort(), ["Bandit", "Wanderer"]);
+  assert.equal(p.called("saveView").at(-1)[1].layer, "6835-12");
+  p.change("layerSel", ""); await p.settle();
+  assert.equal(names(p).length, 4);
+});
+test("layers: a layer-looking query in the top field narrows the dropdown; Enter selects the first match", async () => {
+  const p = await started();
+  p.update({ state: "ok", contacts: layered() }); await p.settle();
+  p.type("q", "2");
+  assert.deepEqual(layerOpts(p), ["All layers", "Layer 2 (1)"]);
+  p.$("q").dispatchEvent(new Event("keydown", { key: "Enter" })); await p.settle();
+  assert.equal(p.$("layerSel").value, "6835-12");
+  assert.deepEqual(names(p).sort(), ["Bandit", "Wanderer"]);
+  p.type("q", "11");                                    // a zone uid matches too
+  assert.deepEqual(layerOpts(p).slice(1), ["Layer 1 (2)"]);
+});
+test("layers: a saved layer that no longer exists falls back to All layers; a plain name search leaves the list alone", async () => {
+  const p = await boot(api({ getView: { ruleset: "pvp", orientation: "std", selectedMap: 0, configured: true, layer: "9-9" } }));
+  await p.settle();
+  assert.equal(p.$("layerSel").value, "");
+  p.type("q", "Mc");
+  assert.deepEqual(layerOpts(p), ["All layers", "Layer 1 (2)", "Layer 2 (1)"]);
+});
+
+test("generate key: confirm click first, then save, ask Go, show the message; a refusal is shown as an error", async () => {
+  const p = await started();
+  p.$("settingsBtn").click(); await p.settle();
+  p.$("genkey").click(); await p.settle();
+  assert.equal(p.called("generateKey").length, 0);
+  p.$("genkey").click(); await p.settle();
+  assert.equal(p.called("generateKey").length, 1);
+  assert.equal(p.$("msg").textContent, "New key saved. The old one no longer works.");
+  assert.equal(p.$("genkey").textContent, "Generate key");
+  const q = await started({ generateKey: { ok: false, message: "You can generate one key per day. Try again later." } });
+  q.$("settingsBtn").click(); await q.settle();
+  q.$("genkey").click(); q.$("genkey").click(); await q.settle();
+  assert.equal(q.$("msg").className, "bad");
+});
+
+// ---- WoW folder banner ----
+test("wow: found hides the banner", async () => {
+  const p = await started();
+  assert.equal(p.$("wowBanner").hidden, true);
+});
+test("wow: not found shows the exact message with a clickable link that opens the WoW folder setting", async () => {
+  const p = await started({ getWowStatus: { found: false, dir: "", products: [] } });
+  const b = p.$("wowBanner");
+  assert.equal(b.hidden, false);
+  assert.equal(b.getAttribute("role"), "alert");
+  assert.equal(b.textContent, "World of Warcraft was not found in its default location. Please go to Settings > WoW folder.");
+  const a = b.children.find((c) => c.tagName === "A");
+  assert.equal(a.textContent, "Settings > WoW folder");
+  assert.equal(a.getAttribute("href"), "#settings/wow-folder");
+  a.click(); await p.settle();
+  assert.equal(p.$("settingsView").hidden, false);
+  assert.equal(p.$("radarView").hidden, true);
+  assert.equal(p.$("paneConnection").hidden, false);
+  assert.equal(p.doc.activeElement, p.$("wow_dir"));
 });

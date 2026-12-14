@@ -53,3 +53,21 @@ func TestBuild_EscapesClosingTagsInAssets(t *testing.T) {
 		t.Fatalf("asset closed its own tag: %s", html)
 	}
 }
+
+func TestScriptTag_CarriesNonceAndCannotCloseItself(t *testing.T) {
+	got := ScriptTag(`var a="</SCRIPT><b>";`, "N1")
+	if !strings.HasPrefix(got, `<script nonce="N1">`) || !strings.HasSuffix(got, `</script>`) {
+		t.Fatalf("tag = %s", got)
+	}
+	if strings.Count(strings.ToLower(got), "</script") != 1 {
+		t.Fatalf("asset closed its own tag: %s", got)
+	}
+}
+
+// A shadow root does not see document styles, so a module that mounts the key field appends KeyfieldCSS to its CSS.
+func TestKeyfieldCSS_IsTheSharedSheet(t *testing.T) {
+	css := KeyfieldCSS()
+	if !strings.Contains(css, ".keyfield") || css != keyfieldCSS {
+		t.Fatalf("KeyfieldCSS = %q", css)
+	}
+}

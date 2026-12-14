@@ -4,6 +4,7 @@ package settings
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -66,10 +67,19 @@ type Bindings struct {
 	// NewPinger builds the connection tester; nil uses apiclient.New. Tests inject a fake.
 	NewPinger func(apiclient.Options) (Pinger, error)
 	Log       *slog.Logger
+	// Scope is the kind of key this app uses: "ingest" (Scout) or "view" (Ledger). Empty disables Generate key.
+	Scope string
+	// NewKeyMaker builds the key generator; nil uses apiclient.New. Tests inject a fake.
+	NewKeyMaker func(apiclient.Options) (KeyMaker, error)
 }
 
-var knownFields = []string{"server_url", "api_key", "ca_file", "ruleset", "source_name", "upload_interval_ms", "batch_max_contacts",
-	"poll_interval_s", "logs_dir"}
+// KeyMaker asks the server for a new key (apiclient.Client satisfies it).
+type KeyMaker interface {
+	GenerateKey(ctx context.Context, scope, label string) (apiclient.GeneratedKey, error)
+}
+
+var knownFields = []string{"server_url", "api_key", "ca_file", "ruleset", "upload_interval_ms", "batch_max_contacts",
+	"poll_interval_s", "logs_dir", "wow_dir"}
 
 // LoadSettings returns the current settings without the key.
 func (s *Bindings) LoadSettings() (View, error) {
@@ -130,6 +140,45 @@ func (s *Bindings) TestConnection() (Result, error) {
 	return Result{OK: true, Message: "connected"}, nil
 }
 
+// GenerateKey asks the server for a new key, saves it in place of the current one and never hands the secret to the
+// page. The server revokes the old key and allows one new key per day per address.
+func (s *Bindings) GenerateKey() (Result, error) {
+	if s.Scope == "" {
+		return Result{Message: "This app cannot generate keys."}, nil
+	}
+	f, key, err := s.B.Load()
+	if err != nil {
+		return Result{}, err
+	}
+	mk := s.NewKeyMaker
+	if mk == nil {
+		mk = func(o apiclient.Options) (KeyMaker, error) { return apiclient.New(o) }
+	}
+	m, err := mk(apiclient.Options{BaseURL: f.ServerURL, APIKey: key, CAFile: f.CAFile, UserAgent: s.B.UserAgent()})
+	if err != nil {
+		return Result{Field: fieldOf(err.Error()), Message: secret.Redact(err.Error())}, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	g, err := m.GenerateKey(ctx, s.Scope, "crimson")
+	var ae *apiclient.APIError
+	switch {
+	case errors.As(err, &ae) && ae.Code == "key_rate_limited":
+		return Result{Message: "You can generate one key per day. Try again later."}, nil
+	case errors.As(err, &ae) && ae.Code == "self_keys_disabled":
+		return Result{Message: "This server does not hand out keys. Ask its owner for one."}, nil
+	case err != nil:
+		return Result{Message: secret.Redact(fmt.Sprintf("could not generate a key: %v", err))}, nil
+	}
+	if err := s.B.Save(f, g.Key); err != nil {
+		return Result{Message: secret.Redact("the new key could not be saved: " + err.Error())}, nil
+	}
+	if s.Log != nil {
+		s.Log.Info("api key generated", "keyId", g.KeyID)
+	}
+	return Result{OK: true, Message: "New key saved. The old one no longer works."}, nil
+}
+
 // Register binds the four functions on w under their page names.
 func (s *Bindings) Register(w window.Window) error {
 	for name, fn := range map[string]any{
@@ -142,7 +191,10 @@ func (s *Bindings) Register(w window.Window) error {
 		}
 	}
 	// The connection test waits on the network, so it must not run on the UI thread.
-	return w.BindAsync("testConnection", s.TestConnection)
+	if err := w.BindAsync("testConnection", s.TestConnection); err != nil {
+		return err
+	}
+	return w.BindAsync("generateKey", s.GenerateKey)
 }
 
 func fieldOf(msg string) string {

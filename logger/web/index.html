@@ -1,4 +1,4 @@
-<main>
+<main class="scout">
   <h1>Crimson Scout</h1>
   <section id="status" aria-live="polite">
     <div class="line"><span id="dot" class="dot idle"></span><strong id="state">Idle</strong><span id="reason"></span></div>
@@ -18,7 +18,6 @@
     <h2>Settings</h2>
     <label>Server address<input id="serverUrl" type="url" autocomplete="off" spellcheck="false"></label>
     <label>API key<div id="keyHost"></div></label>
-    <label>Source name<input id="source_name" type="text" maxlength="32" autocomplete="off"></label>
     <label>Combat log folder
       <div class="row"><input id="logs_dir" type="text" autocomplete="off" spellcheck="false"><button id="pick" type="button">Browse</button></div>
     </label>
@@ -33,6 +32,7 @@
     <div class="buttons">
       <button id="save" type="button">Save</button>
       <button id="test" type="button">Test connection</button>
+      <button id="genkey" type="button">Generate key</button>
     </div>
     <p id="msg" role="status"></p>
     <p class="file" id="file"></p>

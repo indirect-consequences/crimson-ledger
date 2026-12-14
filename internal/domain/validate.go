@@ -38,6 +38,9 @@ func ValidatePing(p Ping, now time.Time) error {
 	if err := validateHeader(&p, now); err != nil {
 		return err
 	}
+	if err := validateLayer(p.Layer); err != nil {
+		return err
+	}
 	if len(p.Contacts) > MaxContacts {
 		return fail("contacts", "too many (max 200)")
 	}
@@ -120,6 +123,14 @@ func validateFix(f *Fix, now time.Time) *ValidationError {
 	if !f.Kind.Valid() {
 		return fail("kind", "unknown kind")
 	}
+	return validateLayer(f.Layer)
+}
+
+// validateLayer accepts "" (unknown) or a well-formed layer key.
+func validateLayer(l string) *ValidationError {
+	if l != "" && !IsLayerKey(l) {
+		return fail("layer", "must look like <serverId>-<zoneUid>")
+	}
 	return nil
 }
 
@@ -181,7 +192,7 @@ func validateKill(k *Kill, now time.Time) *ValidationError {
 	if k.MapID <= 0 {
 		return fail("mapId", "must be positive")
 	}
-	return nil
+	return validateLayer(k.Layer)
 }
 
 func validateTime(path string, t int64, now time.Time) *ValidationError {

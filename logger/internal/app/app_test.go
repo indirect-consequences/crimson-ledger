@@ -187,64 +187,39 @@ func TestDiscoverLogsDir(t *testing.T) {
 	}
 }
 
-// slowClient holds Check until released, like a dead server address that only gives up after a timeout.
-type slowClient struct{ release chan struct{} }
-
-func (c *slowClient) Check(context.Context) error { <-c.release; return nil }
-func (c *slowClient) PostPing(context.Context, domain.Ping) (apiclient.PingResult, error) {
-	return apiclient.PingResult{Accepted: true}, nil
-}
-
-func TestApp_AutoStart_NeverBlocksTheCaller(t *testing.T) {
-	slow := &slowClient{release: make(chan struct{})}
-	a := New(Deps{
-		Backend:    &fakeBackend{},
-		LoadConfig: func() (config.LoggerConfig, error) { return goodConfig(t), nil },
-		NewClient:  func(apiclient.Options) (Client, error) { return slow, nil },
-		NewSource:  func(string, bool, func(string)) pipeline.Source { return idleSource{} },
-		OutboxDir:  func() (string, error) { return filepath.Join(t.TempDir(), "outbox"), nil },
-		Discover:   func() string { return "" },
-		Now:        time.Now,
-	})
-	t.Cleanup(func() { _, _ = a.Stop() })
-	returned := make(chan (<-chan struct{}))
-	go func() { returned <- a.AutoStart() }()
-	var done <-chan struct{}
-	select {
-	case done = <-returned:
-	case <-time.After(2 * time.Second):
-		t.Fatal("AutoStart waited for the server check: the window would not appear until it finished")
-	}
-	waitState(t, a, StateConnecting) // the page can already read the status while the check runs
-	close(slow.release)
-	<-done
-	if st, _ := a.Status(); st.State != StateWatching || !st.Running {
-		t.Fatalf("after the check = %+v", st)
-	}
-}
-
-func TestApp_AutoStart_NothingWantedReturnsAClosedChannel(t *testing.T) {
-	cfg := goodConfig(t)
-	cfg.AutoStartUpload = false
-	a := newApp(t, cfg, &fakeClient{})
-	select {
-	case <-a.AutoStart():
-	case <-time.After(time.Second):
-		t.Fatal("channel not closed")
-	}
-	if st, _ := a.Status(); st.Running {
-		t.Fatal("started although auto_start_upload is off")
-	}
-}
-
-func waitState(t *testing.T, a *App, want State) {
-	t.Helper()
-	for range 200 {
-		if st, _ := a.Status(); st.State == want {
-			return
+// AutoStartWanted (used by the shell module's Start since M5; the old window's AutoStart is gone): only when
+// logger.json asks for it and a key is set.
+func TestApp_AutoStartWanted(t *testing.T) {
+	for _, tc := range []struct {
+		auto bool
+		key  string
+		want bool
+	}{{true, canaryKey, true}, {false, canaryKey, false}, {true, "", false}} {
+		cfg := goodConfig(t)
+		cfg.AutoStartUpload, cfg.APIKey = tc.auto, tc.key
+		if got := newApp(t, cfg, &fakeClient{}).AutoStartWanted(); got != tc.want {
+			t.Errorf("auto=%v key=%q: %v", tc.auto, tc.key, got)
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
-	st, _ := a.Status()
-	t.Fatalf("state %q never reached, last %q", want, st.State)
+}
+
+// NeedsSetup (for the shell tile's warn dot): true only when a start was refused for missing or bad settings
+// (Idle with a setup reason). Never started (Idle, first hint), Paused, running and Error are not "needs setup".
+func TestStatus_NeedsSetup(t *testing.T) {
+	fresh := newApp(t, goodConfig(t), &fakeClient{})
+	if st, _ := fresh.Status(); st.NeedsSetup() {
+		t.Error("a never-started scout is not a setup problem")
+	}
+	cfg := goodConfig(t)
+	cfg.LogsDir = "/nonexistent/zzz"
+	refused := newApp(t, cfg, &fakeClient{})
+	_, _ = refused.Start()
+	if st, _ := refused.Status(); !st.NeedsSetup() {
+		t.Errorf("refused start = %+v, want NeedsSetup", st)
+	}
+	for _, st := range []Status{{State: StatePaused, Reason: msgStopped}, {State: StateWatching}, {State: StateError, Reason: msgKeyRejected}} {
+		if st.NeedsSetup() {
+			t.Errorf("%+v reports NeedsSetup", st)
+		}
+	}
 }

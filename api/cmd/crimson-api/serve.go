@@ -115,6 +115,7 @@ func buildHandler(st store.Store, cfg config.APIConfig, io IO, log *slog.Logger)
 	opts.MaxBodyBytes = cfg.MaxBodyBytes
 	opts.RateLimitPerMin = cfg.RateLimitPerMin
 	opts.TrustProxyHeaders = cfg.TrustProxyHeaders
+	opts.SelfKeys = cfg.SelfKeys
 	opts.Version = version
 	if io.NoKeyCache {
 		opts.KeyCacheTTL = 0

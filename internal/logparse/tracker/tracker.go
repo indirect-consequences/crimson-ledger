@@ -50,6 +50,7 @@ type Tracker struct {
 	maps   map[int]parser.MapBounds
 	namer  *parser.Namer
 	meGUID string
+	meRaw  string
 	meFix  domain.Fix
 	hasMe  bool
 	zone   string
@@ -108,6 +109,9 @@ func (t *Tracker) touch(pu parser.Unit, at time.Time) {
 	}
 	if parser.IsMine(pu.Flags) {
 		t.meGUID = pu.GUID
+		if pu.Name != "" {
+			t.meRaw = pu.Name
+		}
 	}
 	if at.After(u.last) {
 		u.last = at
@@ -261,6 +265,9 @@ func (t *Tracker) Flush(now time.Time) []domain.Contact {
 }
 
 func moved(a, b domain.Fix) float64 { return math.Max(math.Abs(a.X-b.X), math.Abs(a.Y-b.Y)) }
+
+// Owner returns the raw log name of the log owner (the unit with the "mine" flag), or "" until one is seen.
+func (t *Tracker) Owner() string { return t.meRaw }
 
 // Realm returns the detected realm suffix ("" until known).
 func (t *Tracker) Realm() string { return t.namer.Suffix() }

@@ -10,11 +10,11 @@ import (
 )
 
 const (
-	insertContactSQL = `INSERT INTO contacts (ruleset, guid, name, raw, reaction, first_seen, last_seen, last_map, last_x, last_y, last_kind)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	insertContactSQL = `INSERT INTO contacts (ruleset, guid, name, raw, reaction, first_seen, last_seen, last_map, last_x, last_y, last_kind, last_layer)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	// A newer ping moves the contact; a contact without fixes keeps its old position (COALESCE).
 	updateContactSQL = `UPDATE contacts SET name = ?, raw = ?, reaction = ?, last_seen = ?,
-		last_map = COALESCE(?, last_map), last_x = COALESCE(?, last_x), last_y = COALESCE(?, last_y), last_kind = COALESCE(?, last_kind)
+		last_map = COALESCE(?, last_map), last_x = COALESCE(?, last_x), last_y = COALESCE(?, last_y), last_kind = COALESCE(?, last_kind), last_layer = COALESCE(?, last_layer)
 		WHERE ruleset = ? AND guid = ?`
 	lowerFirstSeenSQL = `UPDATE contacts SET first_seen = MIN(first_seen, ?) WHERE ruleset = ? AND guid = ?`
 )
@@ -23,20 +23,20 @@ const (
 // but it may still lower first_seen (out-of-order uploads).
 func upsertContacts(ctx context.Context, tx *sql.Tx, p domain.Ping) error {
 	for _, c := range p.Contacts {
-		if err := upsertContact(ctx, tx, p.Ruleset, c); err != nil {
+		if err := upsertContact(ctx, tx, p.Ruleset, c, p.Layer); err != nil {
 			return fmt.Errorf("upsert contact %s: %w", c.GUID, err)
 		}
 	}
 	return nil
 }
 
-func upsertContact(ctx context.Context, tx *sql.Tx, rs domain.Ruleset, c domain.Contact) error {
+func upsertContact(ctx context.Context, tx *sql.Tx, rs domain.Ruleset, c domain.Contact, pingLayer string) error {
 	newest := newestFix(c)
 	var oldName string
 	var oldSeen int64
 	err := tx.QueryRowContext(ctx, `SELECT name, last_seen FROM contacts WHERE ruleset = ? AND guid = ?`, string(rs), c.GUID).Scan(&oldName, &oldSeen)
 	if errors.Is(err, sql.ErrNoRows) {
-		return insertContact(ctx, tx, rs, c, newest)
+		return insertContact(ctx, tx, rs, c, newest, pingLayer)
 	}
 	if err != nil {
 		return err
@@ -47,7 +47,7 @@ func upsertContact(ctx context.Context, tx *sql.Tx, rs domain.Ruleset, c domain.
 	if c.LastSeen < oldSeen {
 		return nil
 	}
-	pos := positionArgs(newest)
+	pos := positionArgs(newest, pingLayer)
 	args := append([]any{c.Name, c.Raw, string(c.Reaction), c.LastSeen}, pos...)
 	if _, err := tx.ExecContext(ctx, updateContactSQL, append(args, string(rs), c.GUID)...); err != nil {
 		return err
@@ -61,9 +61,9 @@ func upsertContact(ctx context.Context, tx *sql.Tx, rs domain.Ruleset, c domain.
 	return insertWords(ctx, tx, rs, c)
 }
 
-func insertContact(ctx context.Context, tx *sql.Tx, rs domain.Ruleset, c domain.Contact, newest *domain.Fix) error {
+func insertContact(ctx context.Context, tx *sql.Tx, rs domain.Ruleset, c domain.Contact, newest *domain.Fix, pingLayer string) error {
 	args := []any{string(rs), c.GUID, c.Name, c.Raw, string(c.Reaction), firstSeen(c), c.LastSeen}
-	if _, err := tx.ExecContext(ctx, insertContactSQL, append(args, positionArgs(newest)...)...); err != nil {
+	if _, err := tx.ExecContext(ctx, insertContactSQL, append(args, positionArgs(newest, pingLayer)...)...); err != nil {
 		return err
 	}
 	return insertWords(ctx, tx, rs, c)
@@ -89,12 +89,12 @@ func newestFix(c domain.Contact) *domain.Fix {
 	return best
 }
 
-// positionArgs are last_map, last_x, last_y, last_kind (all NULL without a fix).
-func positionArgs(f *domain.Fix) []any {
+// positionArgs are last_map, last_x, last_y, last_kind, last_layer (all NULL without a fix).
+func positionArgs(f *domain.Fix, pingLayer string) []any {
 	if f == nil {
-		return []any{nil, nil, nil, nil}
+		return []any{nil, nil, nil, nil, nil}
 	}
-	return []any{f.MapID, f.X, f.Y, string(f.Kind)}
+	return []any{f.MapID, f.X, f.Y, string(f.Kind), nullText(layerOf(f.Layer, pingLayer))}
 }
 
 // firstSeen is the earliest time the ping proves the contact existed.

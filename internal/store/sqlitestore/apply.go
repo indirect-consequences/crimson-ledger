@@ -40,7 +40,7 @@ func applyInTx(ctx context.Context, tx *sql.Tx, p domain.Ping, now time.Time) (s
 	if err != nil || seen {
 		return store.ApplyResult{Duplicate: seen}, err
 	}
-	steps := []func(context.Context, *sql.Tx, domain.Ping) error{upsertContacts, insertFixes, upsertCharts, insertKills, bumpVersion}
+	steps := []func(context.Context, *sql.Tx, domain.Ping) error{upsertContacts, insertFixes, upsertCharts, insertKills, recordLayers, bumpVersion}
 	for _, step := range steps {
 		if err := step(ctx, tx, p); err != nil {
 			return store.ApplyResult{}, err
@@ -85,7 +85,7 @@ func bumpVersion(ctx context.Context, tx *sql.Tx, p domain.Ping) error {
 }
 
 func insertFixes(ctx context.Context, tx *sql.Tx, p domain.Ping) error {
-	const q = `INSERT OR IGNORE INTO fixes (ruleset, guid, t, map_id, x, y, kind) VALUES (?, ?, ?, ?, ?, ?, ?)`
+	const q = `INSERT OR IGNORE INTO fixes (ruleset, guid, t, map_id, x, y, kind, layer) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
 	stmt, err := tx.PrepareContext(ctx, q)
 	if err != nil {
 		return fmt.Errorf("prepare fixes: %w", err)
@@ -93,7 +93,7 @@ func insertFixes(ctx context.Context, tx *sql.Tx, p domain.Ping) error {
 	defer func() { _ = stmt.Close() }()
 	for _, c := range p.Contacts {
 		for _, f := range c.Fixes {
-			if _, err := stmt.ExecContext(ctx, string(p.Ruleset), c.GUID, f.T, f.MapID, f.X, f.Y, string(f.Kind)); err != nil {
+			if _, err := stmt.ExecContext(ctx, string(p.Ruleset), c.GUID, f.T, f.MapID, f.X, f.Y, string(f.Kind), nullText(layerOf(f.Layer, p.Layer))); err != nil {
 				return fmt.Errorf("insert fix of %s: %w", c.GUID, err)
 			}
 		}
@@ -113,9 +113,9 @@ func upsertCharts(ctx context.Context, tx *sql.Tx, p domain.Ping) error {
 }
 
 func insertKills(ctx context.Context, tx *sql.Tx, p domain.Ping) error {
-	const q = `INSERT OR IGNORE INTO kills (ruleset, t, killer, victim, map_id) VALUES (?, ?, ?, ?, ?)`
+	const q = `INSERT OR IGNORE INTO kills (ruleset, t, killer, victim, map_id, layer) VALUES (?, ?, ?, ?, ?, ?)`
 	for _, k := range p.Kills {
-		if _, err := tx.ExecContext(ctx, q, string(p.Ruleset), k.T, k.Killer, k.Victim, k.MapID); err != nil {
+		if _, err := tx.ExecContext(ctx, q, string(p.Ruleset), k.T, k.Killer, k.Victim, k.MapID, nullText(layerOf(k.Layer, p.Layer))); err != nil {
 			return fmt.Errorf("insert kill: %w", err)
 		}
 	}
@@ -133,4 +133,52 @@ func words(name string) []string {
 		}
 	}
 	return out
+}
+
+// layerOf is the layer of one fix or kill: its own, else the ping's.
+func layerOf(own, ping string) string {
+	if own != "" {
+		return own
+	}
+	return ping
+}
+
+func nullText(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// recordLayers registers every layer the ping mentions. A new layer gets the next label number of its server
+// inside the same transaction, so concurrent pings cannot take the same number.
+func recordLayers(ctx context.Context, tx *sql.Tx, p domain.Ping) error {
+	seen := map[string]int64{} // layer -> newest time in this ping
+	note := func(l string, t int64) {
+		if l != "" && t > seen[l] {
+			seen[l] = t
+		}
+	}
+	note(p.Layer, p.SentAt)
+	for _, c := range p.Contacts {
+		for _, f := range c.Fixes {
+			note(layerOf(f.Layer, p.Layer), f.T)
+		}
+	}
+	for _, k := range p.Kills {
+		note(layerOf(k.Layer, p.Layer), k.T)
+	}
+	for l, t := range seen {
+		server, _, _ := strings.Cut(l, "-")
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(label_no), 0) + 1 FROM layers WHERE ruleset = ? AND server_id = ?`, string(p.Ruleset), server).Scan(&n); err != nil {
+			return fmt.Errorf("next layer label: %w", err)
+		}
+		const q = `INSERT INTO layers (ruleset, layer, server_id, label_no, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT (ruleset, layer) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen), first_seen = MIN(first_seen, excluded.first_seen)`
+		if _, err := tx.ExecContext(ctx, q, string(p.Ruleset), l, server, n, t, t); err != nil {
+			return fmt.Errorf("record layer %s: %w", l, err)
+		}
+	}
+	return nil
 }

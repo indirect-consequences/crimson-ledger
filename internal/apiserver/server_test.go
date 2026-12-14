@@ -25,6 +25,8 @@ type fakeKeys struct {
 	recs    map[string]store.KeyRecord
 	gets    int
 	touches int
+	limits  map[string]time.Time
+	history []store.KeyHistoryRecord
 }
 
 func (f *fakeKeys) Put(_ context.Context, k store.KeyRecord) error {
@@ -647,4 +649,31 @@ func FuzzAuthHeader(f *testing.F) {
 			t.Fatalf("header %q gave status %d", header, rec.Code)
 		}
 	})
+}
+
+// Rotate mirrors the SQLite behaviour: one key per ip hash and scope per window, the old key moves to the history.
+func (f *fakeKeys) Rotate(_ context.Context, in store.RotateInput) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.limits == nil {
+		f.limits = map[string]time.Time{}
+	}
+	k := in.IPHash + "|" + string(in.New.Scope)
+	if last, ok := f.limits[k]; ok && in.Now.Before(last.Add(in.Window)) {
+		return &store.RateLimitedError{Next: last.Add(in.Window)}
+	}
+	f.recs[in.New.ID] = in.New
+	if old, ok := f.recs[in.OldID]; ok {
+		f.history = append([]store.KeyHistoryRecord{{KeyID: old.ID, Scope: string(old.Scope), Label: old.Label, CreatedAt: old.CreatedAt,
+			RevokedAt: in.Now, RevokedBy: "self-rotation", ReplacedBy: in.New.ID, IPHash: in.IPHash}}, f.history...)
+		delete(f.recs, in.OldID)
+	}
+	f.limits[k] = in.Now
+	return nil
+}
+
+func (f *fakeKeys) History(context.Context) ([]store.KeyHistoryRecord, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]store.KeyHistoryRecord(nil), f.history...), nil
 }

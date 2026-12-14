@@ -3,8 +3,9 @@ version: 2.1
 orbs:
   win: circleci/windows@5.1.1
 
-# Crimson Ledger pipeline: jobs check, build-linux, build-windows, build-macos, app-release.
+# Crimson Ledger pipeline: jobs check, build-linux, build-windows, build-macos, build-overwolf, app-release.
 # The workflow runs only for `vX.Y.Z` tags; branch pushes build nothing.
+# Desktop app: one executable `crimson` per platform (Scout + Ledger); server tools: crimson-api, crimson-db.
 commands:
   app-setup:
     steps:
@@ -42,13 +43,13 @@ jobs:
             [Environment]::SetEnvironmentVariable('PATH', "C:\go\bin;" + $env:PATH, 'Process')
             C:\go\bin\go.exe version
       - run:
-          name: Build the Windows binaries natively
+          name: Build crimson.exe, crimson-api.exe and crimson-db.exe natively
           shell: powershell.exe
           command: |
             $env:PATH = "C:\go\bin;" + $env:PATH
             scripts\build-windows.ps1 (Get-Content VERSION).Trim()
       - run:
-          name: Selftest on a Windows machine with WebView2
+          name: crimson.exe --selftest on a Windows machine with WebView2
           shell: powershell.exe
           command: scripts\windows-smoke.ps1 dist\windows-amd64
       - persist_to_workspace: {root: ., paths: [dist/windows-amd64]}
@@ -65,11 +66,23 @@ jobs:
             sudo rm -rf /usr/local/go && sudo tar -C /usr/local -xzf /tmp/go.tgz
             echo 'export PATH=/usr/local/go/bin:$PATH' >> "$BASH_ENV"
             /usr/local/go/bin/go version
-      - run: {name: Universal binaries (arm64 + amd64, ad-hoc signed), command: scripts/build-macos.sh "$(cat VERSION)"}
+      - run: {name: Universal crimson, crimson-api, crimson-db (arm64 + amd64, ad-hoc signed), command: scripts/build-macos.sh "$(cat VERSION)"}
       - run:
-          name: Selftest on the runner
-          command: dist/macos-universal/crimson-ledger --selftest && dist/macos-universal/crimson-scout --selftest
+          name: crimson --selftest on the runner
+          command: dist/macos-universal/crimson --selftest | grep -qx 'SELFTEST OK'
       - persist_to_workspace: {root: ., paths: [dist/macos-universal]}
+  build-overwolf:
+    docker: [{image: "cimg/node:22.12"}]
+    steps:
+      - checkout
+      - run: {name: Install, working_directory: overwolf, command: npm ci --no-audit --no-fund}
+      - run: {name: Typecheck, lint, tests with coverage gate, working_directory: overwolf, command: "npm run typecheck && npm run lint && npm run test:cov"}
+      - run: {name: Build and check manifest, working_directory: overwolf, command: "npm run build && npm run check:manifest"}
+      - run:
+          name: Tag must match VERSION (the OPK is stamped from it)
+          command: test -z "$CIRCLE_TAG" || test "$CIRCLE_TAG" = "v$(cat VERSION)"
+      - run: {name: Package OPK, working_directory: overwolf, command: npm run package}
+      - persist_to_workspace: {root: ., paths: [overwolf/release]}
   app-release:
     docker: [{image: "cimg/go:1.26"}]
     steps:
@@ -79,6 +92,11 @@ jobs:
           name: Tag must match VERSION
           command: test "$CIRCLE_TAG" = "v$(cat VERSION)" || { echo "tag $CIRCLE_TAG != v$(cat VERSION)" >&2; exit 1; }
       - run: {name: Package and checksum, command: scripts/package.sh "$(cat VERSION)" dist release}
+      - run:
+          name: Add the Overwolf OPK and its checksum to SHA256SUMS
+          command: |
+            cp overwolf/release/*.opk release/
+            (cd release && sha256sum *.opk >> SHA256SUMS)
       - run:
           name: Publish (refuses forks)
           command: |
@@ -103,10 +121,11 @@ workflows:
       - check: {filters: {tags: {only: /^v\d+\.\d+\.\d+$/}, branches: {ignore: /.*/}}}
       - build-linux: {requires: [check], filters: {tags: {only: /^v\d+\.\d+\.\d+$/}, branches: {ignore: /.*/}}}
       - build-windows: {requires: [check], filters: {tags: {only: /^v\d+\.\d+\.\d+$/}, branches: {ignore: /.*/}}}
+      - build-overwolf: {requires: [check], filters: {tags: {only: /^v\d+\.\d+\.\d+$/}, branches: {ignore: /.*/}}}
       - build-macos:
           requires: [check]
           filters: {tags: {only: /^v\d+\.\d+\.\d+$/}, branches: {ignore: /.*/}}
       - app-release:
           context: app-release
-          requires: [build-linux, build-windows, build-macos]
+          requires: [build-linux, build-windows, build-macos, build-overwolf]
           filters: {tags: {only: /^v\d+\.\d+\.\d+$/}, branches: {ignore: /.*/}}

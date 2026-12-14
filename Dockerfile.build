@@ -2,6 +2,7 @@
 # Builds, tests and lints every service on any host.
 #   docker build --target check .                                 runs scripts/check.sh
 #   docker build --target artifacts --output type=local,dest=dist .   Linux + Windows + Lambda into ./dist
+#   (desktop app: dist/<plat>/crimson[.exe], cgo + WebKitGTK on Linux; server: crimson-api, crimson-db)
 ARG GO_IMAGE=golang:1.26-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0
 
 FROM ${GO_IMAGE} AS tools

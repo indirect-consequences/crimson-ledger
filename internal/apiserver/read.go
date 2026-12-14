@@ -50,6 +50,9 @@ type (
 	bountyResponse struct {
 		Ranking []domain.KillTotal `json:"ranking"`
 	}
+	layersResponse struct {
+		Layers []domain.LayerInfo `json:"layers"`
+	}
 	chartsResponse struct {
 		Charts []domain.Chart `json:"charts"`
 	}
@@ -61,7 +64,7 @@ func (s *server) handleSweep(w http.ResponseWriter, r *http.Request) {
 	serveRead(s, w, r, q, err, func(ctx context.Context) (any, error) {
 		now := s.now()
 		rows, err := s.store.Sweep(ctx, store.SweepQuery{
-			Ruleset: q.Ruleset, Now: now, MaxAge: secondsOf(q.MaxAge), MapID: q.MapID, GUID: q.GUID,
+			Ruleset: q.Ruleset, Now: now, MaxAge: secondsOf(q.MaxAge), MapID: q.MapID, GUID: q.GUID, Layer: q.Layer,
 		})
 		return sweepResponse{now.UnixMilli(), q.Ruleset, nonNil(rows)}, err
 	})
@@ -99,6 +102,15 @@ func (s *server) handleBounty(w http.ResponseWriter, r *http.Request) {
 	serveRead(s, w, r, q, err, func(ctx context.Context) (any, error) {
 		rows, err := s.store.Bounty(ctx, q.Ruleset, q.Limit)
 		return bountyResponse{nonNil(rows)}, err
+	})
+}
+
+// handleLayers is GET /v1/layers: every layer seen on a ruleset.
+func (s *server) handleLayers(w http.ResponseWriter, r *http.Request) {
+	q, err := parseLayers(r)
+	serveRead(s, w, r, q, err, func(ctx context.Context) (any, error) {
+		rows, err := s.store.Layers(ctx, q.Ruleset)
+		return layersResponse{nonNil(rows)}, err
 	})
 }
 

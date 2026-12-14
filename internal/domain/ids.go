@@ -8,6 +8,8 @@ var (
 	// uuidV4RE matches a UUID whose version nibble is 4 and variant is 8, 9, a or b.
 	uuidV4RE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$`)
 	// sourceRE is the allowed source label shape (length is bounded by MaxSourceLen).
+	// layerRE is a layer key: "<serverId>-<zoneUid>".
+	layerRE = regexp.MustCompile(`^[0-9]{1,10}-[0-9]{1,10}$`)
 	sourceRE = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,32}$`)
 )
 
@@ -27,3 +29,6 @@ func ParseGUID(s string) (kind string, ok bool) {
 
 // IsUUIDv4 reports whether s is a canonical, hyphenated UUID version 4.
 func IsUUIDv4(s string) bool { return len(s) == 36 && uuidV4RE.MatchString(s) }
+
+// IsLayerKey reports whether s is a well-formed layer key ("<serverId>-<zoneUid>").
+func IsLayerKey(s string) bool { return len(s) <= 21 && layerRE.MatchString(s) }

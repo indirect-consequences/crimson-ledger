@@ -241,3 +241,25 @@ func FuzzLoadBytes(f *testing.F) {
 		_, _ = decode[ViewerConfig](raw, "viewer.json")
 	})
 }
+
+// An older logger.json that still has source_name must load (strict decode), and the field is gone after a save.
+func TestLoggerConfig_OldSourceNameIsAcceptedAndDropped(t *testing.T) {
+	t.Setenv(HomeEnv, t.TempDir())
+	home, _ := Home()
+	old := `{"version":1,"server_url":"http://localhost","api_key":"","source_name":"my-pc","logs_dir":"","ca_file":"","ruleset":"auto","upload_interval_ms":2000,"batch_max_contacts":200,"tail_from_start":false,"auto_start_upload":true}`
+	if err := os.WriteFile(filepath.Join(home, "logger.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load("logger.json", LoggerDefaults)
+	if err != nil {
+		t.Fatalf("old file must load: %v", err)
+	}
+	c.SourceName = ""
+	if err := Save("logger.json", c); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(home, "logger.json"))
+	if strings.Contains(string(b), "source_name") {
+		t.Fatalf("source_name survived a save: %s", b)
+	}
+}

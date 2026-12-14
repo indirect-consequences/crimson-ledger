@@ -13,7 +13,7 @@ import (
 
 // Sweep SQL is chosen between four fixed strings (map filter x guid filter); nothing is concatenated.
 const (
-	sweepCols  = `SELECT guid, name, reaction, last_seen, last_map, last_x, last_y, last_kind FROM contacts WHERE ruleset = ? AND last_seen >= ? AND last_map IS NOT NULL`
+	sweepCols  = `SELECT guid, name, reaction, last_seen, last_map, last_x, last_y, last_kind, COALESCE(last_layer, '') FROM contacts WHERE ruleset = ? AND last_seen >= ? AND last_map IS NOT NULL AND (?3 = '' OR last_layer = ?3)`
 	sweepOrder = ` ORDER BY last_seen DESC, guid ASC LIMIT ?`
 	sweepAll   = sweepCols + sweepOrder
 	sweepMap   = sweepCols + ` AND last_map = ?` + sweepOrder
@@ -28,7 +28,7 @@ func (s *Store) Sweep(ctx context.Context, q store.SweepQuery) ([]domain.SweepCo
 		age = store.DefaultSweepAge
 	}
 	age = min(age, store.MaxSweepAge)
-	args := []any{string(q.Ruleset), toMillis(q.Now.Add(-age))}
+	args := []any{string(q.Ruleset), toMillis(q.Now.Add(-age)), q.Layer}
 	query := sweepAll
 	switch {
 	case q.MapID != nil && q.GUID != "":
@@ -44,7 +44,7 @@ func (s *Store) Sweep(ctx context.Context, q store.SweepQuery) ([]domain.SweepCo
 	}
 	return collect(rows, "sweep", func(r *sql.Rows) (c domain.SweepContact, err error) {
 		var reaction, kind string
-		err = r.Scan(&c.GUID, &c.Name, &reaction, &c.LastSeen, &c.MapID, &c.X, &c.Y, &kind)
+		err = r.Scan(&c.GUID, &c.Name, &reaction, &c.LastSeen, &c.MapID, &c.X, &c.Y, &kind, &c.Layer)
 		c.Reaction, c.Kind = domain.Reaction(reaction), domain.FixKind(kind)
 		return c, err
 	})
@@ -168,7 +168,7 @@ func (s *Store) trailMaps(ctx context.Context, rs domain.Ruleset, guid string) (
 }
 
 func (s *Store) trailFixes(ctx context.Context, rs domain.Ruleset, guid string, f store.TrailFilter) ([]domain.Fix, error) {
-	const q = `SELECT t, map_id, x, y, kind FROM fixes WHERE ruleset = ? AND guid = ? AND t >= ? AND (?4 IS NULL OR map_id = ?4)
+	const q = `SELECT t, map_id, x, y, kind, COALESCE(layer, '') FROM fixes WHERE ruleset = ? AND guid = ? AND t >= ? AND (?4 IS NULL OR map_id = ?4)
 		ORDER BY t DESC, map_id ASC LIMIT ?`
 	limit := f.Limit
 	if limit <= 0 || limit > store.MaxTrailRows {
@@ -184,7 +184,7 @@ func (s *Store) trailFixes(ctx context.Context, rs domain.Ruleset, guid string, 
 	}
 	return collect(rows, "trail fixes", func(r *sql.Rows) (x domain.Fix, err error) {
 		var kind string
-		err = r.Scan(&x.T, &x.MapID, &x.X, &x.Y, &kind)
+		err = r.Scan(&x.T, &x.MapID, &x.X, &x.Y, &kind, &x.Layer)
 		x.Kind = domain.FixKind(kind)
 		return x, err
 	})
@@ -205,4 +205,21 @@ func collect[T any](rows *sql.Rows, what string, scan func(*sql.Rows) (T, error)
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	return out, nil
+}
+
+// Layers lists every layer seen on the ruleset, most recently seen first, with the number of contacts last seen in it.
+func (s *Store) Layers(ctx context.Context, rs domain.Ruleset) ([]domain.LayerInfo, error) {
+	const q = `SELECT l.layer, l.label_no, l.first_seen, l.last_seen,
+		(SELECT COUNT(*) FROM contacts c WHERE c.ruleset = l.ruleset AND c.last_layer = l.layer)
+		FROM layers l WHERE l.ruleset = ? ORDER BY l.last_seen DESC, l.layer ASC`
+	rows, err := s.db.QueryContext(ctx, q, string(rs))
+	if err != nil {
+		return nil, fmt.Errorf("layers: %w", err)
+	}
+	return collect(rows, "layers", func(r *sql.Rows) (l domain.LayerInfo, err error) {
+		var n int
+		err = r.Scan(&l.Key, &n, &l.FirstSeen, &l.LastSeen, &l.Contacts)
+		l.Label = fmt.Sprintf("Layer %d", n)
+		return l, err
+	})
 }

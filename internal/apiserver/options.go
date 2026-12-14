@@ -26,6 +26,7 @@ type Options struct {
 	RateLimitPerMin   int           // requests per minute per client IP and per API key
 	Version           string        // reported by /v1/health
 	KeyCacheTTL       time.Duration // zero disables the key cache
+	SelfKeys          bool          // enable POST /v1/keys/self (docs/plans/go-keys.md); off by default
 }
 
 // DefaultOptions returns the documented defaults.

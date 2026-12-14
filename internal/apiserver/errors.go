@@ -20,6 +20,8 @@ const (
 	codeTooLarge         = "too_large"
 	codeUnsupportedMedia = "unsupported_media_type"
 	codeRateLimited      = "rate_limited"
+	codeKeyRateLimited   = "key_rate_limited"
+	codeSelfKeysDisabled = "self_keys_disabled"
 	codeInternal         = "internal"
 )
 

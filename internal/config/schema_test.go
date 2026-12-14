@@ -16,7 +16,7 @@ const planAPIJSON = `{ "version": 1, "store": "sqlite", "listen": "127.0.0.1:844
   "max_body_bytes": 262144, "tls_cert": "", "tls_key": "",
   "rate_limit_per_min": 120, "trust_proxy_headers": false }`
 const planLoggerJSON = `{ "version": 1, "server_url": "https://example.lambda-url.us-east-1.on.aws",
-  "api_key": "", "source_name": "my-pc", "logs_dir": "",
+  "api_key": "", "logs_dir": "",
   "ca_file": "", "ruleset": "auto", "upload_interval_ms": 2000, "batch_max_contacts": 200,
   "tail_from_start": false, "auto_start_upload": true }`
 const planViewerJSON = `{ "version": 1, "server_url": "https://example.lambda-url.us-east-1.on.aws",
@@ -141,11 +141,6 @@ func TestValidate_LoggerFields(t *testing.T) {
 		mutate func(*LoggerConfig)
 		ok     bool
 	}{
-		{"source ok", func(c *LoggerConfig) { c.SourceName = "a.B_c-1" }, true},
-		{"source 32", func(c *LoggerConfig) { c.SourceName = strings.Repeat("a", 32) }, true},
-		{"source 33", func(c *LoggerConfig) { c.SourceName = strings.Repeat("a", 33) }, false},
-		{"source empty", func(c *LoggerConfig) { c.SourceName = "" }, false},
-		{"source space", func(c *LoggerConfig) { c.SourceName = "my pc" }, false},
 		{"interval min", func(c *LoggerConfig) { c.UploadIntervalMS = 500 }, true},
 		{"interval max", func(c *LoggerConfig) { c.UploadIntervalMS = 60000 }, true},
 		{"interval low", func(c *LoggerConfig) { c.UploadIntervalMS = 499 }, false},

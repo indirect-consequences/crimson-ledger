@@ -2,6 +2,7 @@ package settings
 
 import (
 	"strconv"
+	"strings"
 
 	"crimsonledger/internal/config"
 )
@@ -21,7 +22,7 @@ func (ViewerBackend) Load() (Form, string, error) {
 		return Form{}, "", err
 	}
 	return Form{ServerURL: c.ServerURL, CAFile: c.CAFile, Ruleset: c.Ruleset,
-		Extra: map[string]string{"poll_interval_s": strconv.Itoa(c.PollIntervalS)}}, c.APIKey, nil
+		Extra: map[string]string{"poll_interval_s": strconv.Itoa(c.PollIntervalS), "wow_dir": c.WowDir}}, c.APIKey, nil
 }
 
 // Save validates and writes viewer.json, keeping fields the form does not edit.
@@ -32,6 +33,7 @@ func (ViewerBackend) Save(f Form, key string) error {
 	}
 	c.ServerURL, c.CAFile, c.Ruleset, c.APIKey = f.ServerURL, f.CAFile, f.Ruleset, key
 	c.PollIntervalS = atoi(f.Extra, "poll_interval_s", c.PollIntervalS)
+	c.WowDir = strings.TrimSpace(f.Extra["wow_dir"])
 	return config.Save(viewerFile, c)
 }
 
@@ -51,7 +53,6 @@ func (LoggerBackend) Load() (Form, string, error) {
 		return Form{}, "", err
 	}
 	return Form{ServerURL: c.ServerURL, CAFile: c.CAFile, Ruleset: c.Ruleset, Extra: map[string]string{
-		"source_name":        c.SourceName,
 		"logs_dir":           c.LogsDir,
 		"upload_interval_ms": strconv.Itoa(c.UploadIntervalMS),
 	}}, c.APIKey, nil
@@ -64,7 +65,7 @@ func (LoggerBackend) Save(f Form, key string) error {
 		return err
 	}
 	c.ServerURL, c.CAFile, c.Ruleset, c.APIKey = f.ServerURL, f.CAFile, f.Ruleset, key
-	c.SourceName, c.LogsDir = f.Extra["source_name"], f.Extra["logs_dir"]
+	c.SourceName, c.LogsDir = "", f.Extra["logs_dir"] // source_name is derived from the log now; drop any old value
 	c.UploadIntervalMS = atoi(f.Extra, "upload_interval_ms", c.UploadIntervalMS)
 	return config.Save(loggerFile, c)
 }

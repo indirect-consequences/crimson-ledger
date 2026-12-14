@@ -14,6 +14,7 @@ type SweepParams struct {
 	Ruleset   domain.Ruleset
 	Zone      *int   // map id
 	GUID      string // one contact
+	Layer     string // one layer key; empty means all
 	MaxAgeSec int
 }
 
@@ -80,6 +81,9 @@ func (c *Client) Sweep(ctx context.Context, p SweepParams) (SweepResult, error) 
 	if p.GUID != "" {
 		q.Set("guid", p.GUID)
 	}
+	if p.Layer != "" {
+		q.Set("layer", p.Layer)
+	}
 	setInt(q, "maxAgeSec", p.MaxAgeSec)
 	var r SweepResult
 	nm, err := c.get(ctx, "/v1/sweep", q, &r)
@@ -140,4 +144,17 @@ func (c *Client) Charts(ctx context.Context) ([]domain.Chart, error) {
 	}
 	_, err := c.get(ctx, "/v1/charts", nil, &r)
 	return r.Charts, err
+}
+
+// Layers reads every layer seen on a ruleset.
+func (c *Client) Layers(ctx context.Context, rs domain.Ruleset) ([]domain.LayerInfo, error) {
+	q := url.Values{}
+	if rs != "" {
+		q.Set("ruleset", string(rs))
+	}
+	var r struct {
+		Layers []domain.LayerInfo `json:"layers"`
+	}
+	_, err := c.get(ctx, "/v1/layers", q, &r)
+	return r.Layers, err
 }

@@ -27,7 +27,6 @@ const (
 
 var (
 	apiKeyPattern     = regexp.MustCompile(`^clk_[iv]_[a-z0-9]{8}_[A-Za-z0-9_-]{43}$`)
-	sourceNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,32}$`)
 	rulesets          = []string{"auto", "normal", "pvp", "rp", "rppvp"}
 	stores            = []string{"sqlite", "dynamodb"}
 	loopbackHosts     = []string{"127.0.0.1", "::1", "localhost"}
@@ -45,6 +44,8 @@ type APIConfig struct {
 	TLSKey            string `json:"tls_key"`
 	RateLimitPerMin   int    `json:"rate_limit_per_min"`
 	TrustProxyHeaders bool   `json:"trust_proxy_headers"`
+	// SelfKeys turns on POST /v1/keys/self (one key per address and day). Off by default; docs/plans/go-keys.md.
+	SelfKeys bool `json:"self_keys,omitempty"`
 }
 
 // LoggerConfig is logger.json (the scout).
@@ -52,7 +53,9 @@ type LoggerConfig struct {
 	Version          int    `json:"version"`
 	ServerURL        string `json:"server_url"`
 	APIKey           string `json:"api_key"`
-	SourceName       string `json:"source_name"`
+	// SourceName is deprecated and ignored: the scout derives its source label from the combat log (domain.DeriveSource).
+	// It is still accepted so older logger.json files load, and is dropped on the next save.
+	SourceName       string `json:"source_name,omitempty"`
 	LogsDir          string `json:"logs_dir"`
 	CAFile           string `json:"ca_file"`
 	Ruleset          string `json:"ruleset"`
@@ -73,6 +76,10 @@ type ViewerConfig struct {
 	Orientation   string `json:"orientation"`
 	SelectedMap   int    `json:"selected_map"`
 	ShowHistory   bool   `json:"show_history"`
+	// Layer is the layer the viewer is filtered to ("<serverId>-<zoneUid>"); empty shows every layer.
+	Layer string `json:"layer,omitempty"`
+	// WowDir is the World of Warcraft folder the zone maps are built from; empty means look in the default places.
+	WowDir string `json:"wow_dir,omitempty"`
 	// TimeZone is "local" (or empty), "UTC" or an IANA name; it only changes how times are shown.
 	TimeZone   string     `json:"time_zone,omitempty"`
 	Appearance Appearance `json:"appearance"`
@@ -93,7 +100,7 @@ func APIDefaults() APIConfig {
 // LoggerDefaults returns the logger.json written on first run. The api_key is empty until the user pastes one.
 func LoggerDefaults() LoggerConfig {
 	return LoggerConfig{
-		Version: configVersion, ServerURL: exampleServerURL, SourceName: "my-pc", Ruleset: "auto",
+		Version: configVersion, ServerURL: exampleServerURL, Ruleset: "auto",
 		UploadIntervalMS: 2000, BatchMaxContacts: 200, AutoStartUpload: true,
 	}
 }
@@ -145,7 +152,6 @@ func (c LoggerConfig) Validate() error {
 		validateVersion(file, c.Version),
 		validateServerURL(file, c.ServerURL),
 		validateAPIKey(file, c.APIKey),
-		validateSourceName(file, c.SourceName),
 		validateCAFile(file, c.CAFile),
 		validateOneOf(file, "ruleset", c.Ruleset, rulesets),
 		validateRange(file, "upload_interval_ms", c.UploadIntervalMS, minUploadIntervalMS, maxUploadIntervalMS),
@@ -231,12 +237,6 @@ func validateAPIKey(file, key string) error {
 	return nil
 }
 
-func validateSourceName(file, name string) error {
-	if !sourceNamePattern.MatchString(name) {
-		return fmt.Errorf("%s: source_name must be 1-32 characters of letters, digits, _ . -", file)
-	}
-	return nil
-}
 
 // validateCAFile accepts an empty path or an existing, readable, regular file.
 func validateCAFile(file, path string) error {

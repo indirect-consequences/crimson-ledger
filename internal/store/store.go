@@ -14,6 +14,8 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrConflict means the record already exists.
 	ErrConflict = errors.New("conflict")
+	// ErrUnsupported means this database does not implement the operation yet.
+	ErrUnsupported = errors.New("not supported by this store")
 	// ErrUnavailable means the database is throttling or unreachable; callers should retry later.
 	ErrUnavailable = errors.New("store unavailable")
 )
@@ -47,6 +49,8 @@ type Store interface {
 
 	// Sweep returns the live contacts of a ruleset, newest first.
 	Sweep(ctx context.Context, q SweepQuery) ([]domain.SweepContact, error)
+	// Layers lists every layer seen on the ruleset, most recently seen first.
+	Layers(ctx context.Context, rs domain.Ruleset) ([]domain.LayerInfo, error)
 	// SearchPlayers finds contacts whose normalized name has a word starting with q.
 	SearchPlayers(ctx context.Context, rs domain.Ruleset, q string, limit int) ([]PlayerSummary, error)
 	// Trail returns a contact's fixes, newest first. ErrNotFound for an unknown guid.
@@ -76,6 +80,32 @@ type KeyStore interface {
 	SetDisabled(ctx context.Context, id string, disabled bool) error
 	// Touch records last_used_at. Best effort: an implementation may throttle it.
 	Touch(ctx context.Context, id string, now time.Time) error
+	// Rotate atomically creates in.New, moves in.OldID (if any) to the history and removes it, and records the
+	// rate-limit entry. It returns *RateLimitedError, changing nothing, when in.IPHash already made a key of
+	// this scope within in.Window.
+	Rotate(ctx context.Context, in RotateInput) error
+	// History lists revoked keys, newest first.
+	History(ctx context.Context) ([]KeyHistoryRecord, error)
+}
+
+// RotateInput is one self-service key creation.
+type RotateInput struct {
+	New    KeyRecord
+	OldID  string        // the caller's current key, "" when it sent none
+	IPHash string        // keyed hash of the client address, never the address
+	Now    time.Time
+	Window time.Duration // minimum time between two keys of one scope per IPHash
+}
+
+// RateLimitedError says when the next self-service key may be made.
+type RateLimitedError struct{ Next time.Time }
+
+func (e *RateLimitedError) Error() string { return "a key was already generated recently; try again later" }
+
+// KeyHistoryRecord is a key that was replaced.
+type KeyHistoryRecord struct {
+	KeyID, Scope, Label, RevokedBy, ReplacedBy, IPHash string
+	CreatedAt, RevokedAt                               time.Time
 }
 
 // Scope is what an API key may do.
@@ -106,6 +136,7 @@ type SweepQuery struct {
 	MaxAge  time.Duration // zero means DefaultSweepAge; capped at MaxSweepAge
 	MapID   *int          // optional filter on the last known map
 	GUID    string        // optional single contact
+	Layer   string        // optional layer key; empty means all layers
 }
 
 // TrailFilter narrows a trail. Zero values mean "no filter" / default limit.

@@ -15,6 +15,7 @@ import (
 	"crimsonledger/internal/apiclient"
 	"crimsonledger/internal/config"
 	"crimsonledger/internal/domain"
+	"crimsonledger/internal/wowfind"
 	"crimsonledger/internal/ui/settings"
 	"crimsonledger/internal/ui/window"
 )
@@ -62,6 +63,9 @@ func (f *fakeClient) Trail(_ context.Context, _ domain.Ruleset, g string, _ apic
 func (f *fakeClient) Bounty(context.Context, domain.Ruleset, int) ([]domain.KillTotal, error) {
 	return nil, f.record("bounty")
 }
+func (f *fakeClient) Layers(context.Context, domain.Ruleset) ([]domain.LayerInfo, error) {
+	return []domain.LayerInfo{{Key: "6835-11", Label: "Layer 1", Contacts: 2}}, f.record("layers")
+}
 func (f *fakeClient) Charts(context.Context) ([]domain.Chart, error) {
 	return nil, f.record("charts")
 }
@@ -86,10 +90,11 @@ func newApp(t *testing.T, c *fakeClient, cfg config.ViewerConfig, clip func(stri
 		Clipboard:  clip,
 	})
 	w := window.NewFake()
-	if err := a.Register(w); err != nil {
+	// the module seam (the only registration since M5): updates arrive as raw JSON, recorded as evals here
+	if err := a.RegisterModule(w, func(raw []byte) { w.Eval(string(raw)) }, nil); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	t.Cleanup(func() { _ = a.Stop(context.Background()) })
 	return a, w, &saved
 }
 
@@ -101,8 +106,8 @@ func cfgWithKey() config.ViewerConfig {
 
 func TestApp_Register_BindsEveryFunctionThePageCalls(t *testing.T) {
 	_, w, _ := newApp(t, &fakeClient{}, cfgWithKey(), nil)
-	for _, n := range []string{"loadSettings", "saveSettings", "revealKey", "testConnection", "connect", "setVisible", "setRuleset",
-		"getCharts", "getMap", "search", "getTrail", "getBounty", "copyTarget", "getView", "saveView", "testViewer",
+	for _, n := range []string{"loadSettings", "saveSettings", "revealKey", "connect", "setRuleset",
+		"getCharts", "getLayers", "generateKey", "getWowStatus", "getMap", "search", "getTrail", "getBounty", "copyTarget", "getView", "saveView", "testViewer",
 		"getAppearance", "saveAppearance", "resetAppearance"} {
 		if !w.Has(n) {
 			t.Errorf("%s not bound", n)
@@ -184,7 +189,7 @@ func TestApp_Publish_EscapesApiTextInsideScript(t *testing.T) {
 	_, _ = a.Connect()
 	waitFor(t, func() bool { return len(w.EvalCalls()) > 0 })
 	js := w.EvalCalls()[0]
-	if !strings.HasPrefix(js, "window.__app.onUpdate(") || strings.Contains(js, "</script>") || strings.Contains(js, "<b>") {
+	if !strings.HasPrefix(js, "{") || strings.Contains(js, "</script>") || strings.Contains(js, "<b>") {
 		t.Fatalf("unsafe eval: %s", js)
 	}
 }
@@ -231,13 +236,13 @@ func TestNoPersistedData_ConfigDirHoldsOnlyViewerJSON(t *testing.T) {
 	d.NewClient = func(apiclient.Options) (Client, error) { return &fakeClient{}, nil }
 	a := New(d)
 	w := window.NewFake()
-	if err := a.Register(w); err != nil {
+	if err := a.RegisterModule(w, func([]byte) {}, nil); err != nil {
 		t.Fatal(err)
 	}
 	_, _ = a.Connect()
 	_, _ = a.Search("mc")
 	_, _ = a.Bounty()
-	a.Close()
+	_ = a.Stop(context.Background())
 	_ = filepath.WalkDir(home, func(p string, e os.DirEntry, _ error) error {
 		if !e.IsDir() && e.Name() != "viewer.json" {
 			t.Errorf("unexpected file %s", p)
@@ -273,9 +278,6 @@ func TestApp_ReadBindings_ReturnClientData(t *testing.T) {
 	if r, _ := a.Trail(guidA, 1411); !r.OK || r.Trail.GUID != guidA {
 		t.Fatalf("trail %+v", r)
 	}
-	if v, _ := a.SetVisible(false); v {
-		t.Fatal("visible")
-	}
 }
 
 func TestApp_NotConnected_ReadsReportAnError(t *testing.T) {
@@ -301,5 +303,37 @@ func TestApp_SaveView_PersistsPrefsAndMapWithoutStore(t *testing.T) {
 	}
 	if r, _ := a.Map("Durotar"); r.OK {
 		t.Fatal("map without store")
+	}
+}
+
+func TestApp_WowStatus_UsesTheSavedFolderThenReportsNotFound(t *testing.T) {
+	cfg := cfgWithKey()
+	cfg.WowDir = "/games/wow"
+	a, _, _ := newApp(t, &fakeClient{}, cfg, nil)
+	var asked string
+	a.findWow = func(configured string) (wowfind.Install, bool) {
+		asked = configured
+		return wowfind.Install{Dir: configured, Products: []string{"_retail_"}}, true
+	}
+	if s, err := a.WowStatus(); err != nil || !s.Found || s.Dir != "/games/wow" || asked != "/games/wow" || len(s.Products) != 1 {
+		t.Fatalf("%+v %v asked=%q", s, err, asked)
+	}
+	a.findWow = func(string) (wowfind.Install, bool) { return wowfind.Install{}, false }
+	s, err := a.WowStatus()
+	if err != nil || s.Found || s.Products == nil {
+		t.Fatalf("not found must report found=false and a list, never null: %+v %v", s, err)
+	}
+}
+
+func TestApp_SaveView_RejectsAMalformedLayer(t *testing.T) {
+	a, _, saved := newApp(t, &fakeClient{}, cfgWithKey(), nil)
+	if r, _ := a.SaveView(ViewPrefs{Orientation: "std", Layer: "x; DROP"}); r.OK {
+		t.Fatal("a malformed layer must be refused")
+	}
+	if r, _ := a.SaveView(ViewPrefs{Orientation: "std", Layer: "6835-11"}); !r.OK || saved.Layer != "6835-11" {
+		t.Fatalf("%+v saved=%q", r, saved.Layer)
+	}
+	if v, _ := a.View(); v.Layer != "6835-11" {
+		t.Fatalf("View().Layer = %q", v.Layer)
 	}
 }

@@ -1,0 +1,35 @@
+{
+  "name": "crimson-overwolf",
+  "version": "1.3.0",
+  "private": true,
+  "type": "module",
+  "description": "Crimson Ledger as a native Overwolf app (Scout + Ledger in one OPK)",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite build --watch --mode development",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src tests scripts",
+    "test": "vitest run",
+    "test:cov": "vitest run --coverage",
+    "build": "node scripts/prepare-assets.mjs && vite build && node scripts/finalize-manifest.mjs",
+    "check:manifest": "node scripts/check-manifest.mjs",
+    "package": "node scripts/package-opk.mjs",
+    "check": "npm run typecheck && npm run lint && npm run test:cov && npm run build && npm run check:manifest",
+    "release": "npm run check && npm run package"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.17.0",
+    "@types/node": "22.10.2",
+    "@vitest/coverage-v8": "2.1.8",
+    "eslint": "9.17.0",
+    "fake-indexeddb": "6.0.0",
+    "fflate": "0.8.2",
+    "jsdom": "25.0.1",
+    "typescript": "5.7.2",
+    "typescript-eslint": "8.18.1",
+    "vite": "6.0.5",
+    "vitest": "2.1.8"
+  }
+}

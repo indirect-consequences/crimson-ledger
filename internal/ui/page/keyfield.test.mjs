@@ -114,3 +114,53 @@ test("mounting twice on one host leaves a single field and a single blur listene
   assert.equal(s.host.children.length, 2);
   assert.equal(s.win.listeners.blur.length, 1);
 });
+
+// Shadow-root case (merge-apps M3). Pseudocode:
+//   mount(host, o, env): host may be an Element or an id string.
+//     id string -> env.$(id) when given (the shell's api.$), else (env.root || document).getElementById(id); missing -> throw.
+//     elements are created with env.doc, else host.ownerDocument (a ShadowRoot has no createElement), else document.
+//     window blur listener comes from that document's defaultView.
+function shadowSetup() {
+  const win = new El("win");
+  const owner = { createElement: (t) => new El(t), createElementNS: (_, t) => new El(t), defaultView: win };
+  const trap = { createElement: () => { throw new Error("global document used"); }, createElementNS: () => { throw new Error("global document used"); }, defaultView: null, getElementById: () => null };
+  const host = new El("div");
+  host.ownerDocument = owner;
+  const root = { getElementById: (id) => (id === "key" ? host : null) };
+  const g = { window: {} };
+  new Function("window", "document", fs.readFileSync(new URL("./keyfield.js", import.meta.url), "utf8"))(g.window, trap);
+  const timers = [];
+  const timing = { setTimeout: (f, ms) => (timers.push({ f, ms }), timers.length), clearTimeout: () => {} };
+  return { kf: g.window.__app.keyfield, host, root, win, timing, o: { hasKey: true, mask: "••••", reveal: async () => "k" } };
+}
+
+test("shadow root: id resolved through env.$ (api.$), elements from host.ownerDocument", async () => {
+  const s = shadowSetup();
+  const asked = [];
+  const kf = s.kf.mount("key", s.o, { ...s.timing, $: (id) => (asked.push(id), s.root.getElementById(id)) });
+  assert.deepEqual(asked, ["key"]);
+  assert.equal(s.host.children.length, 2);
+  assert.equal(kf.input.value, "••••");
+  await s.host.children[1].fire("click");
+  assert.equal(kf.input.value, "k");
+  await s.win.fire("blur");
+  assert.equal(kf.input.value, "••••");
+});
+
+test("shadow root: id resolved through env.root.getElementById", () => {
+  const s = shadowSetup();
+  const kf = s.kf.mount("key", s.o, { ...s.timing, root: s.root });
+  assert.equal(kf.input, s.host.children[0]);
+});
+
+test("shadow root: element host works without env.doc (uses ownerDocument)", () => {
+  const s = shadowSetup();
+  s.kf.mount(s.host, s.o, s.timing);
+  assert.equal(s.host.children.length, 2);
+  assert.equal(s.win.listeners.blur.length, 1);
+});
+
+test("missing id throws a clear error", () => {
+  const s = shadowSetup();
+  assert.throws(() => s.kf.mount("nope", s.o, { root: s.root }), /keyfield: no element #nope/);
+});

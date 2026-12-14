@@ -14,8 +14,8 @@ func TestCLI_StatusPrintsVersion(t *testing.T) {
 		if code := run(args, &out); code != 0 {
 			t.Fatalf("%v exit %d: %s", args, code, out.String())
 		}
-		if args[0] == "status" && !strings.Contains(out.String(), "version 1") {
-			t.Errorf("status output %q lacks 'version 1'", out.String())
+		if args[0] == "status" && !strings.Contains(out.String(), "version 3") {
+			t.Errorf("status output %q lacks 'version 3'", out.String())
 		}
 	}
 }

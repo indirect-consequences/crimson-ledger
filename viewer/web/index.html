@@ -1,7 +1,9 @@
+<div id="app" class="app">
 <header>
   <div class="title"><span id="dot" class="dot connecting" title="connection"></span><strong>Crimson Ledger</strong><span id="updated" class="muted"></span></div>
   <div class="controls">
     <label>Map <select id="mapSel"><option value="0">Auto (follow data)</option></select></label>
+    <label>Layer <select id="layerSel" aria-label="Layer"><option value="">All layers</option></select></label>
     <span class="chips" role="group" aria-label="Show">
       <button id="fFriendly" class="chip friendly" type="button" aria-pressed="true">Friendly</button>
       <button id="fHostile" class="chip hostile" type="button" aria-pressed="true">Hostile</button>
@@ -12,6 +14,7 @@
   </div>
 </header>
 <div id="banner" role="alert" hidden></div>
+<div id="wowBanner" role="alert" hidden></div>
 <main id="radarView">
   <section id="radarWrap"><canvas id="radar" aria-label="Radar"></canvas><div id="empty" class="muted">Waiting for data...</div><div id="tip" role="tooltip" hidden></div></section>
   <aside id="side">
@@ -43,6 +46,7 @@
       <p id="firstRun" class="muted" hidden>Enter the server address and your view key to begin.</p>
       <label>Server address<input id="serverUrl" type="url" autocomplete="off" spellcheck="false"></label>
       <label>API key<div id="keyHost"></div></label>
+      <label>WoW folder<input id="wow_dir" type="text" autocomplete="off" spellcheck="false" placeholder="auto-detect"></label>
       <label>Poll every (seconds)<input id="poll_interval_s" type="number" min="5" max="300"></label>
       <label>Extra certificate file (optional)<input id="caFile" type="text" autocomplete="off" spellcheck="false"></label>
     </div>
@@ -64,7 +68,8 @@
       <p class="muted" id="file"></p>
     </div>
     <input id="ruleset" type="hidden">
-    <div class="buttons"><button id="save" type="button">Save</button><button id="test" type="button" class="secondary">Test connection</button><button id="back" type="button" class="secondary">Back</button></div>
+    <div class="buttons"><button id="save" type="button">Save</button><button id="test" type="button" class="secondary">Test connection</button><button id="genkey" type="button" class="secondary">Generate key</button><button id="back" type="button" class="secondary">Back</button></div>
     <p id="msg" role="status"></p>
   </section>
 </main>
+</div>

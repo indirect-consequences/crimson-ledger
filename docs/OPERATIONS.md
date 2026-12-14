@@ -43,6 +43,10 @@ To serve the API on your own domain (`api.example.com`), add `--domain`, `--cert
 On AWS use the admin function (see `api/deploy/README.md`). A revoked key stops working within 30 seconds.
 After a rotation, paste the new key into the app and press **Test connection**.
 
+## Let users generate their own keys
+
+Set `"self_keys": true` in `api.json` (SQLite store only; DynamoDB answers 501 for now) and the **Generate key** button in Scout and Ledger works. `POST /v1/keys/self` gives one new key per client address and scope per day (the address is stored only as a keyed hash). If the caller sends its current key, that key stops working at once and is kept in the `key_history` table with the time it was revoked. Behind a proxy set `trust_proxy_headers` so the real address is used. Off by default; `crimson-api keys create` always works regardless.
+
 ## Upgrading
 
 1. Check the new download against `SHA256SUMS` ([INSTALL.md](INSTALL.md)).

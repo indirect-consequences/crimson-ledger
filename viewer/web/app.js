@@ -1,12 +1,17 @@
-"use strict";
-(function () {
-  const $ = (id) => document.getElementById(id);
-  const A = window.__app;
+// Ledger's page as a shell module: this file is the end of the body of function (root, api) (see web.go). Lookups go
+// through api.$ and root (never document), Go is reached with api.call, live updates arrive on api.on("update"), the
+// libraries joined before this file live in api.ns, and theme/scale/density are set on #app, the module's own root.
+// Nothing here pauses while hidden: data and DOM stay current, only canvas painting and map-image decoding wait for
+// the app to be shown (merge-apps.md section 4).
+  const $ = api.$;
+  const A = api.ns;
+  const KEYFIELD = window.__app && window.__app.keyfield; // page-wide, added once per document by page.Build
+  const appEl = $("app");
   const cv = $("radar"), ctx = cv.getContext("2d");
-  const st = { contacts: [], charts: [], mapSel: 0, view: { z: 1, cx: 50, cy: 50 }, orientation: "std", image: null, imageZone: "",
+  const st = { contacts: [], charts: [], layer: "", layers: [], layerQuery: "", mapSel: 0, view: { z: 1, cx: 50, cy: 50 }, orientation: "std", image: null, imageZone: "",
     tracked: A.tracks.createTracked(), trails: new Map(), polls: 0, hits: [], pies: [], now: Date.now(), dirty: true, key: null, tab: "list",
     look: null, ap: null, colors: {}, filters: { friendly: true, hostile: true, neutral: true, onlyTracked: false }, tz: "local", ruleset: "normal",
-    ui: null, lookDirty: false, conn: "connecting", startedAt: Date.now(), lastOkAt: 0, failures: 0, polls: 0 };
+    ui: null, lookDirty: false, conn: "connecting", startedAt: Date.now(), lastOkAt: 0, failures: 0, polls: 0, raf: 0 };
   const fetchLimit = A.tracks.limiter(4); // never more than four trail calls in flight (API rate limit)
 
   function say(el, text, good) { el.textContent = text || ""; el.className = text ? (good ? "good" : "bad") : ""; }
@@ -18,7 +23,8 @@
   const WORLD = A.world.WORLD;
   function inWorld() { return st.mapSel === WORLD; }
   function orient() { return inWorld() ? "std" : st.orientation; } // the world picture is never rotated
-  function viewedMap() { return st.mapSel || A.list.autoMap(st.contacts); }
+  function layerContacts() { return st.layer ? st.contacts.filter((c) => c.layer === st.layer) : st.contacts; }
+  function viewedMap() { return st.mapSel || A.list.autoMap(layerContacts()); }
   function zoneName(id) { const c = chartOf(id), z = A.world.ZONES[id]; return c ? c.zone : z ? z[0] : "Map " + id; }
   function chartOf(id) { return st.charts.find((c) => c.mapId === id); }
   const focusGuid = () => (st.tracked.focus ? st.tracked.focus.guid : "");
@@ -30,17 +36,17 @@
     if (look) st.look = look;
     st.ap = ap || st.look.appearance;
     st.colors = A.style.resolvePalette(st.ap, st.look.presets, dark());
-    const root = document.documentElement;
-    if (st.ap.scheme === "system") root.removeAttribute("data-theme"); else root.dataset.theme = st.ap.scheme;
-    root.style.fontSize = (13 * st.ap.ui_scale / 100) + "px";
-    document.body.classList.toggle("compact", st.ap.density === "compact");
-    document.body.classList.toggle("reduce", !!st.ap.reduce_motion);
+    // Only the module's own root element: the shell's <html> and <body> belong to the shell.
+    if (st.ap.scheme === "system") appEl.removeAttribute("data-theme"); else appEl.dataset.theme = st.ap.scheme;
+    appEl.style.fontSize = (13 * st.ap.ui_scale / 100) + "px";
+    appEl.classList.toggle("compact", st.ap.density === "compact");
+    appEl.classList.toggle("reduce", !!st.ap.reduce_motion);
     $("trailsChk").checked = !!st.ap.show_trails;
     st.dirty = true; renderList(); renderChips();
   }
   if (window.matchMedia) window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (st.ap) applyLook(null, st.ap); });
 
-  // ---- drawing (redraws only when something changed) ----
+  // ---- drawing (redraws only when something changed, and only while the app is shown) ----
   function size() { return { w: cv.clientWidth, h: cv.clientHeight, aspect: st.image && st.image.naturalHeight ? st.image.naturalWidth / st.image.naturalHeight : 1 }; }
   function resize() {
     const dpr = window.devicePixelRatio || 1, s = size();
@@ -48,11 +54,22 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     st.dirty = true;
   }
+  function paint() { if (st.dirty && st.ap) { st.dirty = false; st.now = Date.now(); drawFrame(); } }
+  // The loop runs only while shown; hidden, it stops itself and the data model keeps updating without painting.
   function frame() {
-    if (st.dirty && st.ap) { st.dirty = false; st.now = Date.now(); drawFrame(); }
-    requestAnimationFrame(frame);
+    st.raf = 0;
+    if (!api.shown()) return;
+    paint();
+    st.raf = requestAnimationFrame(frame);
   }
-  const shown = () => A.list.applyFilters(st.contacts, st.filters, new Set(st.tracked.list().map((t) => t.guid)), st.ap && st.ap.neutral_as_hostile);
+  function loop() { if (!st.raf && api.shown()) st.raf = requestAnimationFrame(frame); }
+  // Shown: size the canvas for the now visible mount, load a map image that was due, and paint the current state in
+  // this same call so the first frame after the switch is already up to date.
+  function onShown() {
+    resize(); loadImage();
+    st.dirty = true; paint(); loop();
+  }
+  const shown = () => A.list.applyFilters(layerContacts(), st.filters, new Set(st.tracked.list().map((t) => t.guid)), st.ap && st.ap.neutral_as_hostile);
 
   function drawFrame() {
     const sz = size(), vis = shown();
@@ -79,12 +96,14 @@
       selected: focusGuid(), tracked: tr, trackColors: colors, trails }, sz);
   }
 
+  // Map images are fetched and decoded on first use: never while the app is hidden (onShown catches up).
   async function loadImage() {
+    if (!api.shown()) return;
     const ch = chartOf(viewedMap()), zone = inWorld() ? "World" : ch ? ch.zone : (A.world.ZONES[viewedMap()] || [""])[0];
     if (zone === st.imageZone) return;
     st.imageZone = zone; st.image = null; st.dirty = true;
     if (!zone) return;
-    const r = await window.getMap(zone);
+    const r = await api.call("getMap", zone);
     if (!r.ok || zone !== st.imageZone) return;
     const img = new Image();
     img.onload = () => { st.image = img; st.dirty = true; };
@@ -156,7 +175,7 @@
   }
   // Loads one player's earlier fixes. Queued so at most four calls run at once.
   function fetchTrail(guid, name) {
-    return fetchLimit(() => window.getTrail(guid, 0)).then((r) => {
+    return fetchLimit(() => api.call("getTrail", guid, 0)).then((r) => {
       if (!st.tracked.has(guid)) return; // untracked meanwhile
       if (!r.ok) { banner(r); return; }
       st.trails.set(guid, { fixes: r.trail.fixes, total: r.trail.total, maps: r.trail.maps, name }); st.dirty = true; renderPanel();
@@ -183,7 +202,7 @@
     if (st.tracked.has(c.guid)) st.tracked.focusOn(c.guid); else track(c.guid, c.name);
     if (c.mapId && (inWorld() || viewedMap() !== c.mapId)) goToMap(c.mapId);
     renderChips(); renderList(); st.dirty = true;
-    const r = await window.copyTarget(c.name);
+    const r = await api.call("copyTarget", c.name);
     $("copied").textContent = r.ok ? "Copied: " + r.message : r.code === "no_clipboard" ? "Press Ctrl+C to copy: " + r.message : "";
   }
 
@@ -206,8 +225,39 @@
     for (const g of [groups.true, groups.false]) if (g.children.length) sel.append(g);
     sel.value = keep;
   }
+  // ---- layers: every layer ever seen (server list) plus any a live contact carries; typing a layer query narrows the list ----
+  const LAYER_QUERY = /^(layer\s*)?\d+(-\d+)?$/i;
+  function layerRows() {
+    const rows = st.layers.map((l) => ({ key: l.key, label: l.label, count: l.contacts }));
+    for (const c of st.contacts) if (c.layer && !rows.some((r) => r.key === c.layer)) rows.push({ key: c.layer, label: "Layer ?", count: 0 });
+    return rows;
+  }
+  function matchLayerRows(rows, q) {
+    const t = q.trim().toLowerCase().replace(/^layer\s*/, "");
+    return t ? rows.filter((r) => r.label.toLowerCase().replace("layer ", "") === t || r.key.includes(t) || r.key.split("-")[1] === t) : rows;
+  }
+  function fillLayers() {
+    const sel = $("layerSel"), keep = st.layer;
+    sel.textContent = "";
+    const all = document.createElement("option");
+    all.value = ""; all.textContent = "All layers"; sel.append(all);
+    const narrowing = LAYER_QUERY.test(st.layerQuery.trim());
+    for (const r of narrowing ? matchLayerRows(layerRows(), st.layerQuery) : layerRows()) {
+      const o = document.createElement("option");
+      o.value = r.key; o.textContent = r.label + (r.count ? " (" + r.count + ")" : "");
+      sel.append(o);
+    }
+    sel.value = [...sel.options].some((o) => o.value === keep) ? keep : "";
+    if (sel.value !== keep) st.layer = sel.value;
+  }
+  async function loadLayers() {
+    const r = await api.call("getLayers");
+    if (r.ok) { st.layers = r.layers || []; fillLayers(); }
+  }
+  function setLayer(key) { st.layer = key; st.view = { z: 1, cx: 50, cy: 50 }; fillLayers(); renderList(); loadImage(); st.dirty = true; persist(); }
+  $("layerSel").addEventListener("change", () => setLayer($("layerSel").value));
   function group(label) { const g = document.createElement("optgroup"); g.label = label; return g; }
-  window.__app.onUpdate = function (u) {
+  api.on("update", function (u) {
     $("dot").className = "dot " + u.state;
     banner(u.error || null);
     st.conn = u.state;
@@ -216,31 +266,47 @@
     if (u.contacts) {
       st.contacts = u.contacts; st.polls++;
       $("updated").textContent = A.list.fmtClock(Date.now(), st.tz);
-      renderList(); loadImage(); fillMaps(); refreshTrails(); st.dirty = true;
+      renderList(); loadImage(); fillMaps(); fillLayers(); refreshTrails(); st.dirty = true;
+      if (st.polls % 6 === 1) loadLayers();
     }
     renderPanel();
     if (u.state === "authFailed") say($("msg"), "The server rejected the key.", false);
-  };
+  });
 
   function setRulesetUI(rs) { st.ruleset = rs; $("rulesetSel").value = rs; $("rsBadge").textContent = ({ normal: "Normal", pvp: "PvP", rp: "RP", rppvp: "RP-PvP" })[rs] || rs; }
+  // ---- WoW folder: when the game is not found in its default place, a banner links to the setting that fixes it ----
+  async function checkWow() {
+    const b = $("wowBanner"), w = await api.call("getWowStatus");
+    b.textContent = "";
+    b.hidden = !!(w && w.found);
+    if (b.hidden) return;
+    const link = document.createElement("a");
+    link.setAttribute("href", "#settings/wow-folder"); link.textContent = "Settings > WoW folder";
+    link.addEventListener("click", (e) => { e.preventDefault(); openSettings(false); showSettingsTab("Connection"); $("wow_dir").focus(); });
+    const part = (t) => { const s = document.createElement("span"); s.textContent = t; return s; };
+    b.append(part("World of Warcraft was not found in its default location. Please go to "), link, part("."));
+  }
   async function start() {
-    const [prefs, look] = await Promise.all([window.getView(), window.getAppearance()]);
-    st.orientation = prefs.orientation; st.mapSel = prefs.selectedMap; st.tz = look.timeZone;
+    checkWow();
+    const [prefs, look] = await Promise.all([api.call("getView"), api.call("getAppearance")]);
+    st.orientation = prefs.orientation; st.mapSel = prefs.selectedMap; st.layer = prefs.layer || ""; st.tz = look.timeZone;
     st.ui = { look }; fillTimeZones(look.timeZone);
     applyLook(look); $("orientSel").value = st.orientation; setRulesetUI(prefs.ruleset);
     if (!prefs.configured) { openSettings(true); return; }
-    const r = await window.connect();
+    const r = await api.call("connect"); // Go started polling in Start; this keeps that loop unless settings changed
     if (!r.ok) { banner(r); return; }
-    const ch = await window.getCharts();
-    if (ch.ok) { st.charts = ch.charts; fillMaps(); } else banner(ch);
+    const ch = await api.call("getCharts");
+    if (ch.ok) { st.charts = ch.charts || []; fillMaps(); } else banner(ch);
+    loadLayers();
   }
 
   // ---- search ----
   let debounce = null;
   $("q").addEventListener("input", () => {
+    st.layerQuery = $("q").value; fillLayers(); // a layer-looking query ("3", "layer 3", "11") narrows the layer list
     clearTimeout(debounce);
     debounce = setTimeout(async () => {
-      const r = await window.search($("q").value);
+      const r = await api.call("search", $("q").value);
       const ul = $("results");
       ul.textContent = ""; ul.hidden = !(r.players && r.players.length);
       if (!r.ok) { banner(r); return; }
@@ -253,6 +319,11 @@
         ul.append(li);
       }
     }, 250);
+  });
+  $("q").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || !LAYER_QUERY.test($("q").value.trim())) return;
+    const first = matchLayerRows(layerRows(), $("q").value)[0];
+    if (first) setLayer(first.key);
   });
   $("onlyTracked").addEventListener("change", () => { st.filters.onlyTracked = $("onlyTracked").checked; renderList(); st.dirty = true; });
 
@@ -319,7 +390,7 @@
     }
     if (t === "status" || t === "history") { renderPanel(); return; }
     if (t !== "bounty") return;
-    const r = await window.getBounty();
+    const r = await api.call("getBounty");
     if (!r.ok) { banner(r); return; }
     const ol = $("bountyList");
     ol.textContent = "";
@@ -332,7 +403,7 @@
     st.mapSel = Number($("mapSel").value); st.view = { z: 1, cx: 50, cy: 50 }; st.dirty = true; loadImage(); persist();
   });
   function persist() {
-    window.saveView({ ruleset: st.ruleset, orientation: st.orientation, selectedMap: st.mapSel, showHistory: !!(st.ap && st.ap.show_trails), configured: true });
+    api.call("saveView", { ruleset: st.ruleset, orientation: st.orientation, selectedMap: st.mapSel, layer: st.layer, showHistory: !!(st.ap && st.ap.show_trails), configured: true });
   }
 
   // ---- canvas interaction: wheel zoom, drag pan, click ----
@@ -387,14 +458,18 @@
     const c = A.radar.hitTest(st.hits, e.clientX - r.left, e.clientY - r.top);
     if (c) select(c);
   });
-  document.addEventListener("visibilitychange", () => window.setVisible(!document.hidden));
-  window.addEventListener("resize", resize);
+  // The page never asks Go to pause polling when hidden: in the merged app both apps stay live.
+  window.addEventListener("resize", () => { if (api.shown()) resize(); });
   // The canvas can change size without a window resize (side panel, banner, header wrapping, views toggling). A stale pixel
   // buffer makes the drawing scale away from the coordinates the hit-tests use, so follow the element itself.
   if (window.ResizeObserver) new ResizeObserver(resize).observe(cv);
+  // Keys are Ledger's only while it is shown and never with Ctrl/Meta/Alt: the shell owns Ctrl+1..9 and Ctrl+Tab.
+  // A key typed inside the shadow root reaches window retargeted to the host, so the real target is composedPath()[0].
   window.addEventListener("keydown", (e) => {
+    if (!api.shown() || e.ctrlKey || e.metaKey || e.altKey) return;
+    const target = (typeof e.composedPath === "function" && e.composedPath()[0]) || e.target;
     if (e.key === "Escape" && st.tracked.size) clearTracked();
-    if ((e.key === "h" || e.key === "H") && !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && !e.ctrlKey && !e.metaKey && st.ap) {
+    if ((e.key === "h" || e.key === "H") && !/INPUT|SELECT|TEXTAREA/.test((target && target.tagName) || "") && st.ap) {
       st.ap.show_trails = !st.ap.show_trails; $("trailsChk").checked = st.ap.show_trails; st.dirty = true; persistLook();
     }
   });
@@ -403,10 +478,10 @@
   const TABS = ["Connection", "Display", "Appearance", "About"];
   function showSettingsTab(name) {
     for (const t of TABS) $("pane" + t).hidden = t !== name;
-    for (const b of document.querySelectorAll(".stabs button")) b.setAttribute("aria-selected", String(b.dataset.tab === name));
+    for (const b of root.querySelectorAll(".stabs button")) b.setAttribute("aria-selected", String(b.dataset.tab === name));
     $("test").hidden = name !== "Connection";
   }
-  for (const b of document.querySelectorAll(".stabs button")) b.addEventListener("click", () => showSettingsTab(b.dataset.tab));
+  for (const b of root.querySelectorAll(".stabs button")) b.addEventListener("click", () => showSettingsTab(b.dataset.tab));
   function fillTimeZones(current) {
     const sel = $("tzSel"); sel.textContent = "";
     const zones = ["local", "UTC", "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "Europe/London", "Europe/Berlin", "Europe/Moscow", "Asia/Tokyo", "Australia/Sydney"];
@@ -416,30 +491,30 @@
   }
   $("tzSel").addEventListener("change", () => { st.tz = $("tzSel").value; $("updated").textContent = A.list.fmtClock(Date.now(), st.tz); });
   $("rulesetSel").addEventListener("change", async () => {
-    st.trails.clear(); const rs = $("rulesetSel").value; setRulesetUI(rs); await window.setRuleset(rs);
+    st.trails.clear(); const rs = $("rulesetSel").value; setRulesetUI(rs); await api.call("setRuleset", rs);
   });
   $("orientSel").addEventListener("change", () => { st.orientation = $("orientSel").value; st.dirty = true; persist(); });
   $("trailsChk").addEventListener("change", () => { st.ap.show_trails = $("trailsChk").checked; st.dirty = true; persistLook(); });
-  async function persistLook() { return window.saveAppearance({ appearance: st.ap, timeZone: st.tz }); }
+  async function persistLook() { return api.call("saveAppearance", { appearance: st.ap, timeZone: st.tz }); }
 
   function openSettings(first) {
     $("radarView").hidden = true; $("settingsView").hidden = false; $("firstRun").hidden = !first; showSettingsTab("Connection");
     loadSettings();
   }
-  const EXTRA = ["poll_interval_s"];
+  const EXTRA = ["poll_interval_s", "wow_dir"];
   async function loadSettings() {
-    const v = await window.loadSettings();
+    const v = await api.call("loadSettings");
     $("serverUrl").value = v.serverUrl; $("caFile").value = v.caFile; $("ruleset").value = v.ruleset;
     for (const k of EXTRA) $(k).value = v.extra[k] || "";
     $("file").textContent = "Saved in " + v.file;
-    st.key = A.keyfield.mount($("keyHost"), { hasKey: v.hasKey, mask: v.keyMask, reveal: () => window.revealKey() });
-    const look = await window.getAppearance();
+    st.key = KEYFIELD.mount("keyHost", { hasKey: v.hasKey, mask: v.keyMask, reveal: () => api.call("revealKey") }, { $: api.$ });
+    const look = await api.call("getAppearance");
     st.look = look; $("tzSel").value = st.tz;
     st.lookUI = A.appearanceUI.mount($("appearanceHost"), { appearance: st.ap, presets: look.presets, colorKeys: look.colorKeys, trackKeys: look.trackKeys, defaults: look.defaults, isDark: dark },
       (ap) => { applyLook(null, ap); st.lookDirty = true; });
   }
   $("resetLook").addEventListener("click", async () => {
-    const look = await window.resetAppearance();
+    const look = await api.call("resetAppearance");
     applyLook(look); st.lookUI = A.appearanceUI.mount($("appearanceHost"), { appearance: st.ap, presets: look.presets, colorKeys: look.colorKeys, trackKeys: look.trackKeys, defaults: look.defaults, isDark: dark },
       (ap) => { applyLook(null, ap); st.lookDirty = true; });
     say($("msg"), "Appearance reset.", true);
@@ -447,10 +522,10 @@
   async function save() {
     const extra = {};
     for (const k of EXTRA) extra[k] = $(k).value;
-    const r = await window.saveSettings({ serverUrl: $("serverUrl").value, caFile: $("caFile").value, ruleset: $("ruleset").value, extra, apiKey: st.key.newKey() });
+    const r = await api.call("saveSettings", { serverUrl: $("serverUrl").value, caFile: $("caFile").value, ruleset: $("ruleset").value, extra, apiKey: st.key.newKey() });
     if (!r.ok) { say($("msg"), r.message, false); return false; }
     const ap = st.lookUI ? st.lookUI.get() : st.ap;
-    const l = await window.saveAppearance({ appearance: ap, timeZone: st.tz });
+    const l = await api.call("saveAppearance", { appearance: ap, timeZone: st.tz });
     st.lookDirty = !l.ok;
     say($("msg"), l.ok ? "Saved." : l.message, l.ok);
     return l.ok;
@@ -460,8 +535,24 @@
   $("test").addEventListener("click", async () => {
     if (!(await save())) return;
     say($("msg"), "Checking...", true);
-    const r = await window.testViewer();
+    const r = await api.call("testViewer");
     say($("msg"), r.message, r.ok);
+  });
+  // Generate key: the first click asks for confirmation (it revokes the current key), the second one does it.
+  let genArmed = null;
+  $("genkey").addEventListener("click", async () => {
+    const b = $("genkey");
+    if (!genArmed) {
+      b.textContent = "Click again: this revokes your current key";
+      genArmed = setTimeout(() => { genArmed = null; b.textContent = "Generate key"; }, 5000);
+      return;
+    }
+    clearTimeout(genArmed); genArmed = null; b.textContent = "Generate key";
+    if (!(await save())) return;
+    say($("msg"), "Generating...", true);
+    const r = await api.call("generateKey");
+    say($("msg"), r.message, r.ok);
+    if (r.ok) await loadSettings();
   });
   $("back").addEventListener("click", async () => {
     if (!(await save())) return;
@@ -469,5 +560,5 @@
   });
 
   setInterval(() => { st.dirty = true; if (st.contacts.length) renderList(); }, 30000); // ages and dimming
-  resize(); requestAnimationFrame(frame); start();
-})();
+  api.onShow(onShown);
+  resize(); loop(); start();

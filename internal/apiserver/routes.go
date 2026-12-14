@@ -18,6 +18,8 @@ func (s *server) routes() []route {
 		{"GET /v1/players", ScopeView, http.HandlerFunc(s.handlePlayers)},
 		{"GET /v1/players/{guid}/trail", ScopeView, http.HandlerFunc(s.handleTrail)},
 		{"GET /v1/bounty", ScopeView, http.HandlerFunc(s.handleBounty)},
+		{"POST /v1/keys/self", "", http.HandlerFunc(s.handleSelfKey)},
+		{"GET /v1/layers", ScopeView, http.HandlerFunc(s.handleLayers)},
 		{"GET /v1/charts", ScopeView, http.HandlerFunc(s.handleCharts)},
 	}
 }

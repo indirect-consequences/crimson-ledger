@@ -19,8 +19,8 @@ func TestMigrate_FreshDB_AppliesAll(t *testing.T) {
 		t.Fatalf("Migrate: %v", err)
 	}
 	v, err := Version(ctx, db)
-	if err != nil || v != 1 {
-		t.Fatalf("Version = %d, %v; want 1", v, err)
+	if err != nil || v != 3 {
+		t.Fatalf("Version = %d, %v; want 3", v, err)
 	}
 	for _, table := range []string{"contacts", "contact_words", "fixes", "charts", "kills", "ping_versions", "batches", "api_keys"} {
 		var n int
@@ -39,8 +39,8 @@ func TestMigrate_Idempotent(t *testing.T) {
 			t.Fatalf("Migrate run %d: %v", i, err)
 		}
 	}
-	if v, _ := Version(ctx, db); v != 1 {
-		t.Errorf("Version = %d, want 1", v)
+	if v, _ := Version(ctx, db); v != 3 {
+		t.Errorf("Version = %d, want 3", v)
 	}
 }
 
@@ -85,14 +85,16 @@ func TestMigrate_AppliesNewMigrationForward(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := fstest.MapFS{
-		"0001_init.sql":  {Data: []byte("-- already applied")},
-		"0002_extra.sql": {Data: []byte("CREATE TABLE extra (x INTEGER);")},
+		"0001_init.sql":   {Data: []byte("-- already applied")},
+		"0002_layers.sql": {Data: []byte("-- already applied")},
+		"0003_keys.sql":   {Data: []byte("-- already applied")},
+		"0004_extra.sql":  {Data: []byte("CREATE TABLE extra (x INTEGER);")},
 	}
 	if err := migrateFS(ctx, db, files); err != nil {
 		t.Fatal(err)
 	}
-	if v, _ := Version(ctx, db); v != 2 {
-		t.Errorf("Version = %d, want 2", v)
+	if v, _ := Version(ctx, db); v != 4 {
+		t.Errorf("Version = %d, want 4", v)
 	}
 }
 

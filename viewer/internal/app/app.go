@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -17,7 +19,7 @@ import (
 	"crimsonledger/internal/domain"
 	"crimsonledger/internal/secret"
 	"crimsonledger/internal/ui/settings"
-	"crimsonledger/internal/ui/window"
+	"crimsonledger/internal/wowfind"
 	"crimsonledger/viewer/internal/data"
 	"crimsonledger/viewer/internal/maps"
 )
@@ -30,6 +32,7 @@ type Client interface {
 	Trail(ctx context.Context, rs domain.Ruleset, guid string, f apiclient.TrailParams) (apiclient.Trail, error)
 	Bounty(ctx context.Context, rs domain.Ruleset, limit int) ([]domain.KillTotal, error)
 	Charts(ctx context.Context) ([]domain.Chart, error)
+	Layers(ctx context.Context, rs domain.Ruleset) ([]domain.LayerInfo, error)
 }
 
 // Deps are the app's seams to the outside world; tests replace them.
@@ -40,6 +43,8 @@ type Deps struct {
 	NewClient  func(apiclient.Options) (Client, error)
 	Maps       *maps.Store
 	Clipboard  func(text string) error
+	// Sleep is the poller's wait between sweeps; nil uses a real timer. Tests pass a fast one.
+	Sleep func(ctx context.Context, d time.Duration) error
 }
 
 // Request limits (API maxima from PLAN 5.1).
@@ -63,44 +68,111 @@ var guidRE = regexp.MustCompile(`^(Player|Creature|Pet|Vehicle)-\d+-[0-9A-F]{4,1
 type App struct {
 	d        Deps
 	Settings *settings.Bindings
+	findWow  func(configured string) (wowfind.Install, bool) // nil: look at the real file system
 
 	mu     sync.Mutex
 	client Client
 	cfg    config.ViewerConfig
-	win    window.Window
+	push   func(raw []byte) // delivers one update (JSON) to the page
+	spawn  func(fn func())  // runs the poll loop (the shell passes its panic-guarded r.Go)
+	base   context.Context  // pollers end with it (module Start); Background by default
 	poller *data.Poller
 	cancel context.CancelFunc
+	done   chan struct{} // closed when the current poll loop has returned
+	health Health        // when there is no poller: why
 }
 
 // New returns an App that has not connected yet.
 func New(d Deps) *App {
-	return &App{d: d, Settings: &settings.Bindings{B: d.Backend}}
+	return &App{d: d, Settings: &settings.Bindings{B: d.Backend, Scope: "view"}, spawn: func(fn func()) { go fn() }, base: context.Background(),
+		health: HealthNotConfigured}
 }
 
-// Register binds every page-callable function on w.
-func (a *App) Register(w window.Window) error {
-	a.win = w
-	if err := a.Settings.Register(w); err != nil {
-		return err
-	}
-	for name, fn := range map[string]any{
-		"connect": a.Connect, "setVisible": a.SetVisible, "setRuleset": a.SetRuleset,
+// Binder is what both a window and the shell's prefixed registrar offer.
+type Binder interface {
+	Bind(name string, fn any) error
+	BindAsync(name string, fn any) error
+}
+
+// pageBindings are the functions the page calls: quick local ones (sync) and everything that waits on the server,
+// which runs off the UI thread so the window never freezes (async).
+func (a *App) pageBindings() (sync, async map[string]any) {
+	sync = map[string]any{
+		"connect": a.Connect, "setRuleset": a.SetRuleset,
 		"getMap": a.Map, "copyTarget": a.CopyTarget, "getView": a.View, "saveView": a.SaveView,
 		"getAppearance": a.GetAppearance, "saveAppearance": a.SaveAppearance, "resetAppearance": a.ResetAppearance,
-	} {
-		if err := w.Bind(name, fn); err != nil {
+		"loadSettings": a.Settings.LoadSettings, "saveSettings": a.Settings.SaveSettings, "revealKey": a.Settings.RevealKey,
+	}
+	async = map[string]any{
+		"getCharts": a.Charts, "getLayers": a.Layers, "search": a.Search, "getTrail": a.Trail, "getBounty": a.Bounty, "testViewer": a.TestViewer, "generateKey": a.Settings.GenerateKey, "getWowStatus": a.WowStatus,
+	}
+	return sync, async
+}
+
+func bindAll(b Binder, sync, async map[string]any) error {
+	for name, fn := range sync {
+		if err := b.Bind(name, fn); err != nil {
 			return err
 		}
 	}
-	// Everything that waits on the server runs off the UI thread so the window never freezes.
-	for name, fn := range map[string]any{
-		"getCharts": a.Charts, "search": a.Search, "getTrail": a.Trail, "getBounty": a.Bounty, "testViewer": a.TestViewer,
-	} {
-		if err := w.BindAsync(name, fn); err != nil {
+	for name, fn := range async {
+		if err := b.BindAsync(name, fn); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// RegisterModule binds the functions the shell module's page calls on b (the shell prefixes them). Updates go to
+// push as JSON and the poll loop runs through spawn. setVisible is not bound: the merged app never pauses polling.
+func (a *App) RegisterModule(b Binder, push func(raw []byte), spawn func(fn func())) error {
+	a.mu.Lock()
+	a.push = push
+	if spawn != nil {
+		a.spawn = spawn
+	}
+	a.mu.Unlock()
+	sync, async := a.pageBindings()
+	return bindAll(b, sync, async)
+}
+
+// SetBase makes pollers started from now on end when ctx ends.
+func (a *App) SetBase(ctx context.Context) {
+	a.mu.Lock()
+	a.base = ctx
+	a.mu.Unlock()
+}
+
+// Health is the connection state in one word, for the shell's status dot.
+type Health string
+
+// Health values.
+const (
+	HealthNotConfigured Health = "not_configured" // no key saved
+	HealthFailed        Health = "failed"         // settings unreadable or the client could not be built
+	HealthConnecting    Health = "connecting"     // polling, no answer yet
+	HealthOK            Health = "ok"             // last sweep succeeded
+	HealthRetrying      Health = "retrying"       // last sweep failed, backing off
+	HealthRejected      Health = "rejected"       // key rejected; polling stopped
+)
+
+// Health is cheap (no I/O): the poller's state, or why there is no poller.
+func (a *App) Health() Health {
+	a.mu.Lock()
+	p, h := a.poller, a.health
+	a.mu.Unlock()
+	if p == nil {
+		return h
+	}
+	switch p.State() {
+	case data.StateOK:
+		return HealthOK
+	case data.StateError:
+		return HealthRetrying
+	case data.StateAuthFailed:
+		return HealthRejected
+	}
+	return HealthConnecting
 }
 
 // ViewPrefs are the viewer.json fields the page changes without opening settings.
@@ -109,6 +181,7 @@ type ViewPrefs struct {
 	Orientation string `json:"orientation"`
 	SelectedMap int    `json:"selectedMap"`
 	ShowHistory bool   `json:"showHistory"`
+	Layer       string `json:"layer"`
 	Configured  bool   `json:"configured"`
 }
 
@@ -135,7 +208,7 @@ func (a *App) View() (ViewPrefs, error) {
 		return ViewPrefs{}, err
 	}
 	return ViewPrefs{Ruleset: string(effectiveRuleset(cfg.Ruleset)), Orientation: cfg.Orientation, SelectedMap: cfg.SelectedMap,
-		ShowHistory: cfg.ShowHistory, Configured: cfg.APIKey != ""}, nil
+		ShowHistory: cfg.ShowHistory, Layer: cfg.Layer, Configured: cfg.APIKey != ""}, nil
 }
 
 // SaveView stores orientation, the pinned map and the history toggle.
@@ -144,7 +217,10 @@ func (a *App) SaveView(p ViewPrefs) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	cfg.Orientation, cfg.SelectedMap, cfg.ShowHistory = p.Orientation, p.SelectedMap, p.ShowHistory
+	if p.Layer != "" && !domain.IsLayerKey(p.Layer) {
+		return Result{Message: "Unknown layer."}, nil
+	}
+	cfg.Orientation, cfg.SelectedMap, cfg.ShowHistory, cfg.Layer = p.Orientation, p.SelectedMap, p.ShowHistory, p.Layer
 	if err := a.d.SaveConfig(cfg); err != nil {
 		return failure(err), nil
 	}
@@ -158,57 +234,97 @@ func effectiveRuleset(s string) domain.Ruleset {
 	return domain.Ruleset(s)
 }
 
-// Connect (re)loads the saved settings, builds the client and starts polling. Calling it again restarts the poller.
+// Connect (re)loads the saved settings, builds the client and starts polling. When the connection settings are
+// unchanged and the poll loop still runs, it keeps the loop (and sweeps now unless the last sweep was ok); otherwise it
+// restarts it.
 func (a *App) Connect() (Result, error) {
-	a.stopPolling()
 	cfg, err := a.d.LoadConfig()
 	if err != nil {
+		a.stopPolling(HealthFailed)
 		return failure(err), nil
 	}
 	if cfg.APIKey == "" {
+		a.stopPolling(HealthNotConfigured)
 		return Result{Code: "not_configured", Message: "Connect to a server: enter its address and your view key."}, nil
 	}
+	a.mu.Lock()
+	if p := a.poller; p != nil && running(a.done) && sameConnection(a.cfg, cfg) {
+		a.cfg.Ruleset = cfg.Ruleset
+		a.mu.Unlock()
+		if p.State() != data.StateOK {
+			p.Wake() // retrying or still connecting: try now instead of waiting out the backoff
+		}
+		return Result{OK: true}, nil
+	}
+	a.mu.Unlock()
+	a.stopPolling(HealthConnecting)
 	c, err := a.d.NewClient(apiclient.Options{BaseURL: cfg.ServerURL, APIKey: cfg.APIKey, CAFile: cfg.CAFile, UserAgent: a.d.Backend.UserAgent()})
 	if err != nil {
+		a.stopPolling(HealthFailed)
 		return failure(err), nil
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	p := data.New(data.Options{Client: c, Interval: time.Duration(cfg.PollIntervalS) * time.Second, Params: a.sweepParams, Publish: a.publish})
+	p := data.New(data.Options{Client: c, Interval: time.Duration(cfg.PollIntervalS) * time.Second, Params: a.sweepParams, Publish: a.publish,
+		Sleep: a.d.Sleep})
+	done := make(chan struct{})
 	a.mu.Lock()
-	a.client, a.cfg, a.poller, a.cancel = c, cfg, p, cancel
+	ctx, cancel := context.WithCancel(a.base)
+	a.client, a.cfg, a.poller, a.cancel, a.done = c, cfg, p, cancel, done
+	spawn := a.spawn
 	a.mu.Unlock()
-	go p.Run(ctx)
+	spawn(func() {
+		defer close(done)
+		p.Run(ctx)
+	})
 	return Result{OK: true}, nil
 }
 
-func (a *App) stopPolling() {
+func running(done chan struct{}) bool {
+	if done == nil {
+		return false
+	}
+	select {
+	case <-done:
+		return false
+	default:
+		return true
+	}
+}
+
+// sameConnection reports whether a and b reach the same server the same way (the ruleset is switched in place).
+func sameConnection(a, b config.ViewerConfig) bool {
+	return a.ServerURL == b.ServerURL && a.APIKey == b.APIKey && a.CAFile == b.CAFile && a.PollIntervalS == b.PollIntervalS
+}
+
+// stopPolling ends the poll loop (without waiting) and records why there is none.
+func (a *App) stopPolling(why Health) chan struct{} {
 	a.mu.Lock()
-	cancel := a.cancel
-	a.cancel, a.poller = nil, nil
+	cancel, done := a.cancel, a.done
+	a.cancel, a.poller, a.done, a.health = nil, nil, nil, why
 	a.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
+	return done
 }
 
-// Close stops polling; call it when the window closes.
-func (a *App) Close() { a.stopPolling() }
+// Stop ends polling and waits until the poll loop has returned (or ctx ends). Calling it again is a no-op.
+func (a *App) Stop(ctx context.Context) error {
+	done := a.stopPolling(HealthNotConfigured)
+	if done == nil {
+		return nil
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
 
 func (a *App) sweepParams() apiclient.SweepParams {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return apiclient.SweepParams{Ruleset: effectiveRuleset(a.cfg.Ruleset), MaxAgeSec: sweepMaxAgeSec}
-}
-
-// SetVisible pauses polling while the window is hidden (page visibilitychange) and resumes with an immediate sweep.
-func (a *App) SetVisible(v bool) (bool, error) {
-	a.mu.Lock()
-	p := a.poller
-	a.mu.Unlock()
-	if p != nil {
-		p.SetVisible(v)
-	}
-	return v, nil
 }
 
 // SetRuleset switches the viewed ruleset and sweeps at once.
@@ -242,7 +358,8 @@ type update struct {
 	Error      *Result    `json:"error,omitempty"`
 }
 
-// publish serialises one update with encoding/json (which escapes < > & U+2028/9) and pushes it to the page.
+// publish serialises one update with encoding/json (which escapes < > & U+2028/9) and pushes it to the page
+// through the shell's coalescing Push.
 // No string built from API text is ever concatenated into JS.
 func (a *App) publish(u data.Update) {
 	msg := update{State: u.State}
@@ -257,10 +374,13 @@ func (a *App) publish(u data.Update) {
 		msg.Error = &r
 	}
 	raw, err := json.Marshal(msg)
-	if err != nil || a.win == nil {
+	a.mu.Lock()
+	push := a.push
+	a.mu.Unlock()
+	if err != nil || push == nil {
 		return
 	}
-	a.win.Eval("window.__app.onUpdate(" + string(raw) + ")")
+	push(raw)
 }
 
 func (a *App) conn() (Client, domain.Ruleset, error) {
@@ -294,7 +414,59 @@ func (a *App) Charts() (ChartsResult, error) {
 	if err != nil {
 		return ChartsResult{Result: failure(err)}, nil
 	}
+	if ch == nil {
+		ch = []domain.Chart{} // the page reads a list, never null
+	}
 	return ChartsResult{Result: Result{OK: true}, Charts: ch}, nil
+}
+
+// WowStatus is the answer of getWowStatus.
+type WowStatus struct {
+	Found    bool     `json:"found"`
+	Dir      string   `json:"dir"`
+	Products []string `json:"products"`
+}
+
+// WowStatus looks for World of Warcraft: the saved folder first, then the default places of this system. The page shows
+// a banner linking to the WoW folder setting when it is not found. Read only.
+func (a *App) WowStatus() (WowStatus, error) {
+	cfg, err := a.d.LoadConfig()
+	if err != nil {
+		return WowStatus{}, err
+	}
+	find := a.findWow
+	if find == nil {
+		find = func(configured string) (wowfind.Install, bool) {
+			home, _ := os.UserHomeDir()
+			return wowfind.Find(wowfind.OS{}, runtime.GOOS, home, configured)
+		}
+	}
+	in, ok := find(cfg.WowDir)
+	return WowStatus{Found: ok, Dir: in.Dir, Products: append([]string{}, in.Products...)}, nil
+}
+
+// LayersResult is the answer of getLayers.
+type LayersResult struct {
+	Result
+	Layers []domain.LayerInfo `json:"layers"`
+}
+
+// Layers lists every layer seen on the selected realm type, most recently seen first.
+func (a *App) Layers() (LayersResult, error) {
+	c, rs, err := a.conn()
+	if err != nil {
+		return LayersResult{Result: failure(err)}, nil
+	}
+	ctx, cancel := callCtx()
+	defer cancel()
+	l, err := c.Layers(ctx, rs)
+	if err != nil {
+		return LayersResult{Result: failure(err)}, nil
+	}
+	if l == nil {
+		l = []domain.LayerInfo{} // the page reads a list, never null
+	}
+	return LayersResult{Result: Result{OK: true}, Layers: l}, nil
 }
 
 // MapResult carries a bundled image as a data: URI; OK is false when no image exists for the zone.

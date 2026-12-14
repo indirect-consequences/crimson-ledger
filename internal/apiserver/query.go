@@ -99,6 +99,13 @@ func validGUIDParam(s string) error {
 	return nil
 }
 
+func validLayerParam(s string) error {
+	if !domain.IsLayerKey(s) {
+		return errors.New("not a valid layer")
+	}
+	return nil
+}
+
 func validSearch(s string) error {
 	if strings.ContainsFunc(s, unicode.IsControl) || !utf8.ValidString(s) {
 		return errors.New("contains control or invalid characters")
@@ -142,6 +149,7 @@ type sweepQuery struct {
 	MaxAge  int // seconds
 	MapID   *int
 	GUID    string
+	Layer   string
 }
 
 func (q sweepQuery) scope() domain.Ruleset { return q.Ruleset }
@@ -151,12 +159,12 @@ func (q sweepQuery) canonical() string {
 	if q.MapID != nil {
 		m = strconv.Itoa(*q.MapID)
 	}
-	return fmt.Sprintf("sweep|%s|%d|%s|%s", q.Ruleset, q.MaxAge, m, q.GUID)
+	return fmt.Sprintf("sweep|%s|%d|%s|%s|%s", q.Ruleset, q.MaxAge, m, q.GUID, q.Layer)
 }
 
 func parseSweep(r *http.Request) (sweepQuery, error) {
 	v, err := strictParams(r, paramSpec{
-		"ruleset": validRuleset, "zone": validInt(0, maxMapID), "guid": validGUIDParam,
+		"ruleset": validRuleset, "zone": validInt(0, maxMapID), "guid": validGUIDParam, "layer": validLayerParam,
 		"maxAgeSec": validInt(1, int(store.MaxSweepAge.Seconds())),
 	})
 	if err != nil {
@@ -166,7 +174,7 @@ func parseSweep(r *http.Request) (sweepQuery, error) {
 	if err != nil {
 		return sweepQuery{}, err
 	}
-	q := sweepQuery{Ruleset: rs, MaxAge: intParam(v, "maxAgeSec", int(store.DefaultSweepAge.Seconds())), GUID: v.Get("guid")}
+	q := sweepQuery{Ruleset: rs, MaxAge: intParam(v, "maxAgeSec", int(store.DefaultSweepAge.Seconds())), GUID: v.Get("guid"), Layer: v.Get("layer")}
 	if v.Has("zone") {
 		zone := intParam(v, "zone", 0)
 		q.MapID = &zone
@@ -267,3 +275,18 @@ func parseBounty(r *http.Request) (bountyQuery, error) {
 }
 
 func secondsOf(n int) time.Duration { return time.Duration(n) * time.Second }
+
+type layersQuery struct{ Ruleset domain.Ruleset }
+
+func (q layersQuery) scope() domain.Ruleset { return q.Ruleset }
+func (q layersQuery) timeBound() bool       { return false }
+func (q layersQuery) canonical() string     { return "layers|" + string(q.Ruleset) }
+
+func parseLayers(r *http.Request) (layersQuery, error) {
+	v, err := strictParams(r, paramSpec{"ruleset": validRuleset})
+	if err != nil {
+		return layersQuery{}, err
+	}
+	rs, err := rulesetParam(v)
+	return layersQuery{rs}, err
+}

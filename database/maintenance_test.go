@@ -37,8 +37,8 @@ func TestBackup_ProducesOpenableFile(t *testing.T) {
 	if err := Integrity(ctx, b); err != nil {
 		t.Errorf("backup integrity: %v", err)
 	}
-	if v, _ := Version(ctx, b); v != 1 {
-		t.Errorf("backup version = %d, want 1", v)
+	if v, _ := Version(ctx, b); v != 3 {
+		t.Errorf("backup version = %d, want 3", v)
 	}
 }
 
@@ -68,7 +68,7 @@ func TestBackup_KeepsNewestN(t *testing.T) {
 	}
 	entries, _ := os.ReadDir(dir)
 	if len(entries) != 2 {
-		t.Errorf("%d backups kept, want 2", len(entries))
+		t.Errorf("%d backups kept, want 3", len(entries))
 	}
 }
 
@@ -85,8 +85,8 @@ func TestPrune_DeletesOldFixesAndBatchesOnly(t *testing.T) {
 	ctx := context.Background()
 	stmts := []string{
 		`INSERT INTO contacts (ruleset,guid,name,raw,reaction,first_seen,last_seen) VALUES ('pvp','g','n','r','hostile',1,1)`,
-		`INSERT INTO fixes VALUES ('pvp','g',10,1,1,1,'exact'), ('pvp','g',1000,1,1,1,'exact')`,
-		`INSERT INTO kills VALUES ('pvp',10,'a','b',1)`,
+		`INSERT INTO fixes (ruleset,guid,t,map_id,x,y,kind) VALUES ('pvp','g',10,1,1,1,'exact'), ('pvp','g',1000,1,1,1,'exact')`,
+		`INSERT INTO kills (ruleset,t,killer,victim,map_id) VALUES ('pvp',10,'a','b',1)`,
 		`INSERT INTO batches VALUES ('old',10), ('new',1000)`,
 	}
 	for _, s := range stmts {
@@ -115,7 +115,7 @@ func TestPrune_ChunksLargeDeletes(t *testing.T) {
 	ctx := context.Background()
 	tx, _ := db.BeginTx(ctx, nil)
 	for i := 0; i < pruneChunk+50; i++ {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO fixes VALUES ('pvp','g',?,1,1,1,'exact')`, i); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO fixes (ruleset,guid,t,map_id,x,y,kind) VALUES ('pvp','g',?,1,1,1,'exact')`, i); err != nil {
 			t.Fatal(err)
 		}
 	}

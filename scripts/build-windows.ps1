@@ -7,16 +7,13 @@ Set-Location (Split-Path -Parent $PSScriptRoot)
 $ld = "-s -w -X main.version=$Version"
 $out = 'dist\windows-amd64'
 Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
-New-Item -ItemType Directory "$out\lib" | Out-Null
+New-Item -ItemType Directory $out | Out-Null
 $env:CGO_ENABLED = '0'; $env:GOOS = 'windows'; $env:GOARCH = 'amd64'
 # name|package|tags|extra ldflags
 $targets = @(
-    @('crimson-ledger.exe', './viewer/cmd/crimson-ledger', '', ''),
-    @('crimson-scout.exe', './logger/cmd/crimson-scout', '', ''),
+    @('crimson.exe', './shell/cmd/crimson', 'webview', '-H=windowsgui '),
     @('crimson-api.exe', './api/cmd/crimson-api', '', ''),
-    @('crimson-db.exe', './database/cmd/crimson-db', '', ''),
-    @('lib\crimson-ledger-ui.exe', './viewer/cmd/crimson-ledger-ui', 'webview', '-H=windowsgui '),
-    @('lib\crimson-scout-ui.exe', './logger/cmd/crimson-scout-ui', 'webview', '-H=windowsgui ')
+    @('crimson-db.exe', './database/cmd/crimson-db', '', '')
 )
 foreach ($t in $targets) {
     $name, $pkg, $tags, $extra = $t

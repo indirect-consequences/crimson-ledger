@@ -35,6 +35,16 @@ func Build(a Assets) (html, nonce string) {
 	return b.String(), nonce
 }
 
+// KeyfieldCSS returns the shared key-field stylesheet. Build puts it in the document head, which a shadow root does
+// not see, so a shell module that mounts the key field appends it to its own (shadow-scoped) CSS.
+func KeyfieldCSS() string { return keyfieldCSS }
+
+// ScriptTag returns one more nonced script element for a page Build already made (same nonce, same escaping).
+// The shell uses it to give every module its own script element, so a syntax error in one module cannot stop another.
+func ScriptTag(js, nonce string) string {
+	return `<script nonce="` + nonce + `">` + inert(js, "</script") + `</script>`
+}
+
 // inert stops an asset from closing its own tag by escaping the closing sequence (case-insensitively).
 func inert(s, closing string) string {
 	lower := strings.ToLower(s)

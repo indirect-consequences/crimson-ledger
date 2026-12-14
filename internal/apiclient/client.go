@@ -115,6 +115,7 @@ type call struct {
 	body   []byte
 	gzip   bool
 	cached bool // send If-None-Match and serve 304 from the cache
+	once   bool // never retry: a 429 here is a daily allowance, not a hiccup
 }
 
 func (c *call) key() string {
@@ -170,6 +171,9 @@ func (c *Client) do(ctx context.Context, cl call, out any) (notModified bool, er
 			status, ra = resp.StatusCode, resp.Header.Get("Retry-After")
 		}
 		d := classify(status, err, attempt, ra, c.now(), c.rnd)
+		if cl.once {
+			d = decision{}
+		}
 		if !d.retry {
 			return c.finish(cl, resp, err, out)
 		}

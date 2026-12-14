@@ -5,7 +5,6 @@ import (
 	"context"
 	"math/rand/v2"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"crimsonledger/internal/apiclient"
@@ -51,16 +50,16 @@ type Options struct {
 	Jitter   func() float64 // in [0,1)
 }
 
-// Poller runs one goroutine and one timer. It is safe to call SetVisible and Wake from any goroutine.
+// Poller runs one goroutine and one timer. It is safe to call Wake from any goroutine. Nothing pauses it: the merged
+// app keeps Ledger current while it is hidden (docs/plans/merge-apps.md section 4).
 type Poller struct {
-	o       Options
-	visible atomic.Bool
-	wake    chan struct{}
-	mu      sync.Mutex
-	state   State
+	o     Options
+	wake  chan struct{}
+	mu    sync.Mutex
+	state State
 }
 
-// New returns a Poller that is visible and in StateConnecting.
+// New returns a Poller in StateConnecting.
 func New(o Options) *Poller {
 	if o.Interval < MinInterval {
 		o.Interval = MinInterval
@@ -71,19 +70,10 @@ func New(o Options) *Poller {
 	if o.Jitter == nil {
 		o.Jitter = rand.Float64
 	}
-	p := &Poller{o: o, wake: make(chan struct{}, 1), state: StateConnecting}
-	p.visible.Store(true)
-	return p
+	return &Poller{o: o, wake: make(chan struct{}, 1), state: StateConnecting}
 }
 
-// SetVisible pauses polling while the window is hidden and sweeps at once when it comes back.
-func (p *Poller) SetVisible(v bool) {
-	if p.visible.Swap(v) != v && v {
-		p.Wake()
-	}
-}
-
-// Wake makes the next sweep happen now (settings changed, ruleset switched, window shown).
+// Wake makes the next sweep happen now (settings changed, ruleset switched).
 func (p *Poller) Wake() {
 	select {
 	case p.wake <- struct{}{}:
@@ -102,19 +92,15 @@ func (p *Poller) State() State {
 func (p *Poller) Run(ctx context.Context) {
 	failures := 0
 	for {
-		wait := p.o.Interval
-		if p.visible.Load() {
-			res, err := p.o.Client.Sweep(ctx, p.o.Params())
-			if ctx.Err() != nil {
-				return
-			}
-			failures = p.handle(res, err, failures)
-			if p.State() == StateAuthFailed {
-				return
-			}
-			wait = p.next(failures)
+		res, err := p.o.Client.Sweep(ctx, p.o.Params())
+		if ctx.Err() != nil {
+			return
 		}
-		if p.pause(ctx, wait) != nil {
+		failures = p.handle(res, err, failures)
+		if p.State() == StateAuthFailed {
+			return
+		}
+		if p.pause(ctx, p.next(failures)) != nil {
 			return
 		}
 	}

@@ -7,6 +7,7 @@ import (
 
 	"crimsonledger/internal/domain"
 	"crimsonledger/internal/logparse/kills"
+	"crimsonledger/internal/logparse/layers"
 	"crimsonledger/internal/logparse/parser"
 	"crimsonledger/internal/logparse/ruleset"
 	"crimsonledger/internal/logparse/tracker"
@@ -15,20 +16,23 @@ import (
 // Batcher applies events to a tracker and a kill detector and cuts the result into pings that respect
 // the server's limits. It is owned by one goroutine.
 type Batcher struct {
-	source      string
+	source      string // fixed label; "" means derive it from the log owner
+	seed        string
 	fixedRules  domain.Ruleset // "" = auto-detect
 	detected    domain.Ruleset
 	maxContacts int
 	rand        io.Reader
 	tr          *tracker.Tracker
 	kd          *kills.Detector
+	ld          layers.Detector
 	pending     []domain.Kill
 	contacts    int // contacts sent so far (a counter for the UI)
 }
 
 // BatcherOptions configure a Batcher.
 type BatcherOptions struct {
-	Source      string
+	Source      string    // fixed label (tests); empty derives it from the combat log (domain.DeriveSource)
+	SourceSeed  string    // stable, non-secret seed for the fallback label (the API key id)
 	Ruleset     string    // "auto" or a ruleset name
 	MaxContacts int       // per ping, 1..domain.MaxContacts
 	Rand        io.Reader // source of UUID bytes
@@ -36,7 +40,7 @@ type BatcherOptions struct {
 
 // NewBatcher returns a Batcher.
 func NewBatcher(o BatcherOptions) *Batcher {
-	b := &Batcher{source: o.Source, maxContacts: o.MaxContacts, rand: o.Rand, tr: tracker.New(""), kd: kills.New(), detected: domain.RulesetPvP}
+	b := &Batcher{source: o.Source, seed: o.SourceSeed, maxContacts: o.MaxContacts, rand: o.Rand, tr: tracker.New(""), kd: kills.New(), detected: domain.RulesetPvP}
 	if b.maxContacts <= 0 || b.maxContacts > domain.MaxContacts {
 		b.maxContacts = domain.MaxContacts
 	}
@@ -49,6 +53,7 @@ func NewBatcher(o BatcherOptions) *Batcher {
 // Apply feeds one event.
 func (b *Batcher) Apply(ev parser.Event) {
 	b.tr.Apply(ev)
+	b.ld.Apply(ev)
 	if k, ok := b.kd.Apply(ev); ok && len(b.pending) < domain.MaxKills*4 {
 		b.pending = append(b.pending, k)
 	}
@@ -65,6 +70,34 @@ func (b *Batcher) detect(ev parser.Event) {
 		if id, ok := ruleset.DetectFromRawName(raw); ok {
 			b.detected = domain.Ruleset(id)
 		}
+	}
+}
+
+// Source is the label sent with pings: the fixed one, else derived from the log owner and realm.
+func (b *Batcher) Source() string {
+	if b.source != "" {
+		return b.source
+	}
+	return domain.DeriveSource(b.tr.Owner(), b.tr.Realm(), b.seed)
+}
+
+// Layer is the layer the log owner is in ("" while unknown).
+func (b *Batcher) Layer() string { return b.ld.Layer() }
+
+// stampLayer puts the current layer on the ping, its fixes and its kills (nothing when the layer is unknown).
+func (b *Batcher) stampLayer(p *domain.Ping) {
+	l := b.ld.Layer()
+	if l == "" {
+		return
+	}
+	p.Layer = l
+	for i := range p.Contacts {
+		for j := range p.Contacts[i].Fixes {
+			p.Contacts[i].Fixes[j].Layer = l
+		}
+	}
+	for i := range p.Kills {
+		p.Kills[i].Layer = l
 	}
 }
 
@@ -89,6 +122,7 @@ func (b *Batcher) Flush(now time.Time) ([]domain.Ping, error) {
 		k := min(len(b.pending), domain.MaxKills)
 		p.Kills, b.pending = b.pending[:k:k], b.pending[k:]
 		p.Charts = b.chartsFor(p)
+		b.stampLayer(&p)
 		b.contacts += n
 		out = append(out, p)
 	}
@@ -104,7 +138,7 @@ func (b *Batcher) newPing(now time.Time, contacts []domain.Contact) (domain.Ping
 	if rules == "" {
 		rules = b.detected
 	}
-	return domain.Ping{BatchID: id, Source: b.source, Ruleset: rules, SentAt: now.UnixMilli(),
+	return domain.Ping{BatchID: id, Source: b.Source(), Ruleset: rules, SentAt: now.UnixMilli(),
 		Contacts: append([]domain.Contact{}, contacts...), Charts: []domain.Chart{}, Kills: []domain.Kill{}}, nil
 }
 

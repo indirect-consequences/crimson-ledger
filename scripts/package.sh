@@ -13,18 +13,14 @@ rm -f "$out"/*.tar.gz "$out"/*.zip "$out"/SHA256SUMS "$out"/SHA256SUMS.sig
 stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
 junk=(-name .git -o -name .env -o -name '*.db' -o -name '*.db-*' -o -name poc)
 
-# stage <family> <platform> <binary-glob...>: copy only the named binaries (and lib/) into a clean directory.
+# pack: copy only the named binaries into a clean directory, so stale files left in dist/ (the pre-1.3
+# crimson-ledger / crimson-scout launchers and lib/*-ui) never ship.
 pack() { # family platform ext archive-kind binaries...
   local fam="$1" plat="$2" ext="$3" kind="$4"; shift 4
   local src="$dist/$plat" name="$fam-$ver-$plat" dir
   [ -d "$src" ] || return 0
   dir="$stage/$name"; mkdir -p "$dir"
-  for b in "$@"; do
-    case "$b" in
-      lib/*) mkdir -p "$dir/lib"; cp "$src/$b$ext" "$dir/lib/" ;;
-      *)     cp "$src/$b$ext" "$dir/" ;;
-    esac
-  done
+  for b in "$@"; do cp "$src/$b$ext" "$dir/"; done
   [ -f LICENSE ] && cp LICENSE "$dir/"
   [ -f docs/INSTALL.md ] && cp docs/INSTALL.md "$dir/"
   find "$dir" \( "${junk[@]}" \) -prune -exec rm -rf {} +
@@ -32,11 +28,12 @@ pack() { # family platform ext archive-kind binaries...
   else tar -C "$stage" --sort=name --mtime='2020-01-01 00:00Z' --owner=0 --group=0 --numeric-owner -czf "$out/$name.tar.gz" "$name"; fi
 }
 
+# The desktop archive keeps the crimson-ledger-<v>-<plat> name (download scripts) but holds the single `crimson` app.
 for plat in linux-amd64 linux-arm64 macos-universal; do
-  pack crimson-ledger "$plat" "" tar crimson-ledger crimson-scout lib/crimson-ledger-ui lib/crimson-scout-ui
+  pack crimson-ledger "$plat" "" tar crimson
   pack crimson-api    "$plat" "" tar crimson-api crimson-db
 done
-pack crimson-ledger windows-amd64 .exe zip crimson-ledger crimson-scout lib/crimson-ledger-ui lib/crimson-scout-ui
+pack crimson-ledger windows-amd64 .exe zip crimson
 pack crimson-api    windows-amd64 .exe zip crimson-api crimson-db
 
 if [ -d "$dist/lambda" ]; then

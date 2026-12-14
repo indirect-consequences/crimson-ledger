@@ -75,6 +75,12 @@ type Status struct {
 	Activity    []string `json:"activity"`
 }
 
+// NeedsSetup reports whether the last start was refused because the settings are missing or wrong (the shell
+// shows a warning dot for it). A scout that was never started, was stopped, or is running does not need setup.
+func (s Status) NeedsSetup() bool {
+	return s.State == StateIdle && !s.Running && s.Reason != "" && s.Reason != msgNeedSettings
+}
+
 // App is the scout controller. It is safe for concurrent use.
 type App struct {
 	d        Deps
@@ -99,7 +105,7 @@ func New(d Deps) *App {
 	if d.Rand == nil {
 		d.Rand = rand.Reader
 	}
-	return &App{d: d, state: StateIdle, reason: msgNeedSettings, Settings: &settings.Bindings{B: d.Backend}}
+	return &App{d: d, state: StateIdle, reason: msgNeedSettings, Settings: &settings.Bindings{B: d.Backend, Scope: "ingest"}}
 }
 
 // Register binds every page-callable function on w.
@@ -258,7 +264,7 @@ func (a *App) launch(cfg config.LoggerConfig, dir string, client Client) setting
 	p := pipeline.New(pipeline.Options{
 		Source: a.d.NewSource(dir, cfg.TailFromStart, func(path string) { a.Log("Reading " + filepath.Base(path)); a.noteFile() }),
 		Sender: client, Queue: q, Interval: time.Duration(cfg.UploadIntervalMS) * time.Millisecond, Rand: a.d.Rand,
-		Batch:   pipeline.BatcherOptions{Source: cfg.SourceName, Ruleset: cfg.Ruleset, MaxContacts: cfg.BatchMaxContacts},
+		Batch:   pipeline.BatcherOptions{SourceSeed: keyID(cfg.APIKey), Ruleset: cfg.Ruleset, MaxContacts: cfg.BatchMaxContacts},
 		OnState: a.onPipelineState, OnActivity: a.Log,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -355,25 +361,17 @@ func RealDeps() Deps {
 	}
 }
 
-// AutoStart begins uploading in the background when the settings ask for it, and returns at once. Start checks the
-// server first (up to 10 s when the address is dead), so it must never run before the window's event loop: the
-// window would not appear until it returned. The page shows "Checking the server..." from the status poll meanwhile.
-// The returned channel closes when the attempt is over (immediately when nothing was wanted).
-func (a *App) AutoStart() <-chan struct{} {
-	done := make(chan struct{})
-	if !a.AutoStartWanted() {
-		close(done)
-		return done
-	}
-	go func() {
-		defer close(done)
-		_, _ = a.Start()
-	}()
-	return done
-}
-
 // AutoStartWanted reports whether logger.json asks for uploading to begin at launch and the key is set.
 func (a *App) AutoStartWanted() bool {
 	cfg, err := a.d.LoadConfig()
 	return err == nil && cfg.AutoStartUpload && cfg.APIKey != ""
+}
+
+// keyID is the non-secret id part of an API key ("clk_i_<id>_<secret>"); it seeds the fallback source label.
+func keyID(key string) string {
+	parts := strings.SplitN(key, "_", 4)
+	if len(parts) == 4 {
+		return parts[2]
+	}
+	return "scout"
 }

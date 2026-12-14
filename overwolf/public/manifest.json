@@ -1,0 +1,41 @@
+{
+  "manifest_version": 1,
+  "type": "WebApp",
+  "meta": {
+    "name": "Crimson Ledger",
+    "author": "Crimson Ledger",
+    "version": "__VERSION__",
+    "minimum-overwolf-version": "0.250.0",
+    "description": "Live combat-log scout and ledger for World of Warcraft: upload contacts and kills, and watch the radar, in one window.",
+    "dock_button_title": "Crimson Ledger",
+    "icon": "icons/IconMouseOver.png",
+    "icon_gray": "icons/IconMouseNormal.png",
+    "launcher_icon": "icons/desktop-icon.ico",
+    "window_icon": "icons/IconMouseOver.png"
+  },
+  "permissions": ["FileSystem"],
+  "data": {
+    "start_window": "background",
+    "windows": {
+      "background": { "file": "background.html", "is_background_page": true },
+      "desktop": {
+        "file": "desktop.html",
+        "desktop_only": true,
+        "native_window": true,
+        "resizable": true,
+        "transparent": false,
+        "show_in_taskbar": true,
+        "size": { "width": 1100, "height": 760 },
+        "min_size": { "width": 760, "height": 520 },
+        "start_position": { "top": 80, "left": 120 },
+        "popup_blocker": true,
+        "block_top_window_navigation": true,
+        "allow_local_file_access": false
+      }
+    },
+    "game_targeting": { "type": "dedicated", "game_ids": [765] },
+    "launch_events": [{ "event": "GameLaunch", "event_data": { "game_ids": [765] }, "start_minimized": true }],
+    "extra-objects": {},
+    "externally_connectable": { "matches": ["https://*.amazonaws.com", "https://*.execute-api.us-east-1.amazonaws.com", "http://localhost", "http://127.0.0.1"] }
+  }
+}

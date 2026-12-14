@@ -32,6 +32,13 @@ type keyCache struct {
 	touched map[string]time.Time
 }
 
+// forget drops one cached record so a revoked key stops working at once, not after the cache time-to-live.
+func (c *keyCache) forget(id string) {
+	c.mu.Lock()
+	delete(c.recs, id)
+	c.mu.Unlock()
+}
+
 func newKeyCache(src store.KeyStore, ttl time.Duration, now func() time.Time) *keyCache {
 	return &keyCache{src: src, ttl: ttl, now: now, recs: map[string]cachedKey{}, touched: map[string]time.Time{}}
 }

@@ -11,7 +11,7 @@ import (
 // ciConfig loads the repo's CircleCI config; the Docker build context excludes it, so the test skips there.
 func ciConfig(t *testing.T) map[string]any {
 	t.Helper()
-	b, err := os.ReadFile("../../../.circleci/config.yml")
+	b, err := os.ReadFile("../../.circleci/config.yml")
 	if err != nil {
 		t.Skip("no .circleci/config.yml in this build context")
 	}

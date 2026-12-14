@@ -28,7 +28,8 @@ func TestAppearanceFixtureMatchesGo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(got, want) {
+	// A Windows checkout with core.autocrlf turns the fixture's line ends into CRLF; the content is what matters.
+	if !bytes.Equal(got, bytes.ReplaceAll(want, []byte("\r\n"), []byte("\n"))) {
 		t.Fatal("viewer/web/testdata/appearance.json is stale; run UPDATE_FIXTURES=1 go test ./viewer/internal/app")
 	}
 }

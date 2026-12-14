@@ -98,28 +98,25 @@ func TestPoller_JitterStaysWithinTenPercent(t *testing.T) {
 	}
 }
 
-func TestPoller_HiddenWindowDoesNotPollAndShowWakesIt(t *testing.T) {
+// Since M5 nothing can pause the poller (the merged app keeps Ledger live while hidden): every cycle sweeps, and
+// Wake cuts the wait short.
+func TestPoller_EveryCycleSweepsAndWakeCutsTheWait(t *testing.T) {
 	fs := &fakeSweeper{steps: []func() (apiclient.SweepResult, error){ok(false)}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	slept := make(chan struct{}, 8)
 	p := New(Options{Client: fs, Params: func() apiclient.SweepParams { return apiclient.SweepParams{} }, Interval: time.Hour,
 		Publish: func(Update) {}, Sleep: func(c context.Context, _ time.Duration) error { slept <- struct{}{}; <-c.Done(); return c.Err() }})
-	p.SetVisible(false)
 	done := make(chan struct{})
 	go func() { p.Run(ctx); close(done) }()
-	<-slept
-	fs.mu.Lock()
-	if fs.calls != 0 {
-		t.Fatalf("hidden window polled %d times", fs.calls)
-	}
-	fs.mu.Unlock()
-	p.SetVisible(true)
+	<-slept // swept once, now waiting an hour
+	p.Wake()
 	<-slept // woke, swept, slept again
 	fs.mu.Lock()
-	defer fs.mu.Unlock()
-	if fs.calls != 1 {
-		t.Fatalf("calls after show = %d", fs.calls)
+	calls := fs.calls
+	fs.mu.Unlock()
+	if calls != 2 {
+		t.Fatalf("calls = %d, want 2", calls)
 	}
 	cancel()
 	<-done
