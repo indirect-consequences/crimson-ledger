@@ -18,6 +18,7 @@ import (
 type Env struct {
 	Table       string // TABLE
 	PepperParam string // PEPPER_PARAM
+	SelfKeys    bool   // SELF_KEYS=1: POST /v1/keys/self hands out keys (docs/plans/go-keys.md)
 }
 
 // Backends is what cold-start init produces. Production builds it from AWS clients; tests use fakes.
@@ -33,7 +34,8 @@ type PublicFunc func(context.Context, events.APIGatewayV2HTTPRequest) (events.AP
 // Public returns the HTTP API handler. initFn runs on the first request and is retried on the next one
 // if it failed (a container that met an SSM outage must not stay broken); until it succeeds every request
 // gets 503 with Retry-After. It never answers without authentication.
-func Public(initFn func(context.Context) (Backends, error), log *slog.Logger, now func() time.Time) PublicFunc {
+func Public(initFn func(context.Context) (Backends, error), log *slog.Logger, now func() time.Time, selfKeys ...bool) PublicFunc {
+	enable := len(selfKeys) > 0 && selfKeys[0]
 	var (
 		mu      sync.Mutex
 		adapter *httpadapter.HandlerAdapterV2
@@ -49,6 +51,7 @@ func Public(initFn func(context.Context) (Backends, error), log *slog.Logger, no
 			return nil, err
 		}
 		opts := apiserver.DefaultOptions()
+		opts.SelfKeys = enable
 		api, err := apiserver.New(apiserver.Deps{Store: b.Store, Pepper: b.Pepper, Limiter: b.Limiter, Now: now, Log: log, Opts: opts})
 		if err != nil {
 			return nil, err

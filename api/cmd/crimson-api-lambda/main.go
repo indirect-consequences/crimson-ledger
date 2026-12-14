@@ -11,5 +11,5 @@ import (
 
 func main() {
 	env := awswire.EnvFromOS()
-	lambda.Start(awswire.Public(awswire.InitAWS(env), awswire.Logger(), time.Now))
+	lambda.Start(awswire.Public(awswire.InitAWS(env), awswire.Logger(), time.Now, env.SelfKeys))
 }

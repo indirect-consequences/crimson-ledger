@@ -3,6 +3,11 @@ Transform: AWS::Serverless-2016-10-31
 Description: Crimson Ledger API (API Gateway HTTP API + Lambda arm64 + DynamoDB + SSM, optional custom domain), cheapest viable shape
 
 Parameters:
+  SelfKeys:
+    Type: String
+    Default: '0'
+    AllowedValues: ['0', '1']
+    Description: '1 lets Scout and Ledger make their own keys (POST /v1/keys/self, one per address and scope per day). Off by default.'
   ReservedConcurrency:
     Type: Number
     Default: 5
@@ -180,6 +185,7 @@ Resources:
         Variables:
           TABLE: !Ref Table
           PEPPER_PARAM: !Ref PepperParameterName
+          SELF_KEYS: !Ref SelfKeys
 
   AdminRole:
     Type: AWS::IAM::Role

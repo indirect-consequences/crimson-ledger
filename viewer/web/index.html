@@ -45,7 +45,7 @@
       <h2>Connect to a server</h2>
       <p id="firstRun" class="muted" hidden>Enter the server address and your view key to begin.</p>
       <label>Server address<input id="serverUrl" type="url" autocomplete="off" spellcheck="false"></label>
-      <label>API key<div id="keyHost"></div></label>
+      <label>API key<div style="display:flex;gap:.4rem;align-items:center"><div id="keyHost" style="flex:1"></div><button id="genkey" type="button" class="secondary">Generate key</button></div></label>
       <label>WoW folder<input id="wow_dir" type="text" autocomplete="off" spellcheck="false" placeholder="auto-detect"></label>
       <label>Poll every (seconds)<input id="poll_interval_s" type="number" min="5" max="300"></label>
       <label>Extra certificate file (optional)<input id="caFile" type="text" autocomplete="off" spellcheck="false"></label>
@@ -68,7 +68,7 @@
       <p class="muted" id="file"></p>
     </div>
     <input id="ruleset" type="hidden">
-    <div class="buttons"><button id="save" type="button">Save</button><button id="test" type="button" class="secondary">Test connection</button><button id="genkey" type="button" class="secondary">Generate key</button><button id="back" type="button" class="secondary">Back</button></div>
+    <div class="buttons"><button id="save" type="button">Save</button><button id="test" type="button" class="secondary">Test connection</button><button id="back" type="button" class="secondary">Back</button></div>
     <p id="msg" role="status"></p>
   </section>
 </main>

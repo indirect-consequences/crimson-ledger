@@ -17,17 +17,19 @@ REMOVE_DOMAIN=0
 DRY_RUN=0
 DESTROY=0
 ASSUME_YES=0
+SELF_KEYS=0
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 usage() {
   cat <<'USAGE'
-usage: deploy.sh [--budget-email ADDRESS] [--domain NAME --certificate-arn ARN [--hosted-zone-id ID]] [--stack NAME] [--destroy] [--dry-run] [--yes]
+usage: deploy.sh [--budget-email ADDRESS] [--domain NAME --certificate-arn ARN [--hosted-zone-id ID]] [--self-keys] [--stack NAME] [--destroy] [--dry-run] [--yes]
 
   --budget-email   where the 5 USD monthly budget alerts go (required to deploy)
   --domain         serve the API on this host name (api.example.com) on API Gateway; needs --certificate-arn
   --certificate-arn  ACM certificate for --domain, in the SAME region as the stack (the script checks)
   --hosted-zone-id Route 53 hosted zone of --domain; the DNS records are then created for you (otherwise you add one CNAME)
   --remove-domain  take the custom domain (and its DNS record) away again; the default API address comes back
+  --self-keys      let Scout and Ledger generate their own keys (give it on every deploy: leaving it out turns it off)
   --stack NAME     CloudFormation stack name (default crimson-ledger)
   --destroy        delete the stack, the artifacts bucket and the pepper parameter
   --dry-run        print the commands instead of running them
@@ -44,6 +46,7 @@ while [ $# -gt 0 ]; do
     --certificate-arn) CERT_ARN="${2:?--certificate-arn needs a value}"; shift 2 ;;
     --hosted-zone-id) ZONE_ID="${2:?--hosted-zone-id needs a value}"; shift 2 ;;
     --remove-domain) REMOVE_DOMAIN=1; shift ;;
+    --self-keys) SELF_KEYS=1; shift ;;
     --stack) STACK="${2:?--stack needs a value}"; shift 2 ;;
     --destroy) DESTROY=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
@@ -194,7 +197,7 @@ deploy() {
   while IFS= read -r line; do [ -n "$line" ] && overrides+=("$line"); done < <(domain_overrides)
   run aws cloudformation deploy --template-file "$ROOT/api/build/packaged.yaml" --stack-name "$STACK" \
     --capabilities CAPABILITY_IAM \
-    --parameter-overrides "BudgetEmail=${BUDGET_EMAIL}" "PepperParameterName=${PEPPER_PARAM}" ${overrides[@]+"${overrides[@]}"}
+    --parameter-overrides "BudgetEmail=${BUDGET_EMAIL}" "PepperParameterName=${PEPPER_PARAM}" "SelfKeys=${SELF_KEYS}" ${overrides[@]+"${overrides[@]}"}
   local url fn dns
   url="$(query aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='ApiUrl'].OutputValue" --output text)"
   dns="$(query aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='DnsTarget'].OutputValue" --output text)"

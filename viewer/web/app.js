@@ -543,7 +543,7 @@
   $("genkey").addEventListener("click", async () => {
     const b = $("genkey");
     if (!genArmed) {
-      b.textContent = "Click again: this revokes your current key";
+      b.textContent = "Confirm: revokes old key";
       genArmed = setTimeout(() => { genArmed = null; b.textContent = "Generate key"; }, 5000);
       return;
     }

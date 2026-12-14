@@ -16,6 +16,8 @@ keeps this table and that file in step. Times are zero-padded to 13 digits and m
 | Batch marker | `BATCH#<batchId>` | `-` | `ttl = now + 24 h` |
 | Version | `V#<ruleset>` | `-` | `v` (atomic `ADD`) |
 | API key | `KEY#<id>` | `-` | `sc` scope, `lb` label, `hs` hash, `ca` `ea` `lu` times, `dis`; `GSI1PK=KEYS`, `GSI1SK=<createdAt>#<id>` |
+| Replaced API key | `KHIST#<id>` | `-` | `sc` `lb` `ca` created, `ra` replaced, `rb` by, `rp` replacement id, `ih` address hash; `GSI1PK=KHIST`, `GSI1SK=<replacedAt>#<id>` |
+| Self-key limit | `KLIM#<address hash>#<scope>` | `-` | `la` last key time, `ttl` (the rotated key itself is disabled, not deleted) |
 
 Attribute names are short because they are stored in every item and several full names are DynamoDB reserved words (`name`, `raw`, `map`, `kind`).
 No code path calls `Scan`: `TestSource_NeverCallsScan` enforces it.

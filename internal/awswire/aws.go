@@ -15,8 +15,10 @@ import (
 	"crimsonledger/internal/store/dynamostore"
 )
 
-// EnvFromOS reads TABLE and PEPPER_PARAM.
-func EnvFromOS() Env { return Env{Table: os.Getenv("TABLE"), PepperParam: os.Getenv("PEPPER_PARAM")} }
+// EnvFromOS reads TABLE, PEPPER_PARAM and SELF_KEYS.
+func EnvFromOS() Env {
+	return Env{Table: os.Getenv("TABLE"), PepperParam: os.Getenv("PEPPER_PARAM"), SelfKeys: os.Getenv("SELF_KEYS") == "1"}
+}
 
 // Logger is the JSON logger both functions use (CloudWatch).
 func Logger() *slog.Logger { return slog.New(slog.NewJSONHandler(os.Stdout, nil)) }

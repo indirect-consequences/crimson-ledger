@@ -140,7 +140,7 @@ body {
   <section id="settings">
     <h2>Settings</h2>
     <label>Server address<input id="serverUrl" type="url" autocomplete="off" spellcheck="false"></label>
-    <label>API key<div id="keyHost"></div></label>
+    <label>API key<div style="display:flex;gap:.4rem;align-items:center"><div id="keyHost" style="flex:1"></div><button id="genkey" type="button" class="secondary">Generate key</button></div></label>
     <label>Combat log folder
       <div class="row"><input id="logs_dir" type="text" autocomplete="off" spellcheck="false"><button id="pick" type="button">Browse</button></div>
     </label>
@@ -155,7 +155,6 @@ body {
     <div class="buttons">
       <button id="save" type="button">Save</button>
       <button id="test" type="button">Test connection</button>
-      <button id="genkey" type="button">Generate key</button>
     </div>
     <p id="msg" role="status"></p>
     <p class="file" id="file"></p>
@@ -686,7 +685,7 @@ let genArmed = null;
 $("genkey").addEventListener("click", async () => {
   const b = $("genkey");
   if (!genArmed) {
-    b.textContent = "Click again: this revokes your current key";
+    b.textContent = "Confirm: revokes old key";
     genArmed = setTimeout(() => { genArmed = null; b.textContent = "Generate key"; }, 5000);
     return;
   }

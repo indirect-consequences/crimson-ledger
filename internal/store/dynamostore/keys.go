@@ -17,9 +17,12 @@ const (
 	prefixBatch   = "BATCH#"
 	prefixVersion = "V#"
 	prefixKey     = "KEY#"
+	prefixKeyHist = "KHIST#" // a replaced API key
+	prefixKeyLim  = "KLIM#"  // self-service rate limit per client address hash and scope
 	prefixRuleset = "R#" // GSI1PK of contacts
 	keyChart      = "CHART"
 	keyAPIKeys    = "KEYS" // GSI1PK of API keys
+	keyHistories  = "KHIST" // GSI1PK of replaced API keys
 	skMeta        = "META"
 	skNone        = "-"
 	sep           = "#"
@@ -90,3 +93,7 @@ func apiKeyPK(id string) string { return prefixKey + id }
 func apiKeyIndexSK(createdMillis int64, id string) string {
 	return pad(createdMillis, timeDigits) + sep + id
 }
+
+func keyHistoryPK(id string) string { return prefixKeyHist + id }
+
+func keyLimitPK(ipHash, scope string) string { return prefixKeyLim + ipHash + sep + scope }
