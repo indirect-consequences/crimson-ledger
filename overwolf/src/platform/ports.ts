@@ -33,4 +33,6 @@ export class SafeLocalStorage implements KeyValue {
   get(k: string) { try { return localStorage.getItem(k); } catch { return null; } }
   set(k: string, v: string) { try { localStorage.setItem(k, v); } catch { /* storage unavailable; settings stay in memory only */ } }
   remove(k: string) { try { localStorage.removeItem(k); } catch { /* ignore */ } }
+  /** Every key this app stored (used once, to carry old settings into the settings file). */
+  keys(): string[] { try { return Object.keys(localStorage).filter((k) => k.startsWith("crimson.")); } catch { return []; } }
 }

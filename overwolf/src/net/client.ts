@@ -2,6 +2,7 @@
 import type { Chart, KillTotal, Ping, Ruleset, SweepContact, Fix } from "../core/types";
 import { ApiError, ERR_NOT_JSON, ERR_TOO_LARGE, NetworkError, newApiError } from "./errors";
 import { classify } from "./retry";
+import { NEW_BASE_MSG, serverUrlProblem } from "./server-url";
 
 export interface HttpRequest {
   method: "GET" | "POST";
@@ -35,15 +36,13 @@ export interface PingResult { accepted: boolean; duplicate: boolean; contacts: n
 export interface SweepResult { serverTime: number; ruleset: Ruleset; contacts: SweepContact[]; notModified: boolean }
 export interface GeneratedKey { keyId: string; key: string; scope: string; createdAt: number; nextAllowedAt: number }
 export interface PlayerSummary { guid: string; name: string; reaction: string; fixes: number; firstSeen: number; lastSeen: number }
+export interface LayerInfo { key: string; label: string; contacts: number; firstSeen: number; lastSeen: number }
 export interface Trail { guid: string; name: string; total: number; maps: Array<{ mapId: number; zone: string; count: number }>; fixes: Fix[] }
 
-/** Validate and normalise a server address: http(s) only, no credentials, no query/hash, no trailing slash. */
+/** Validate and normalise a server address like apiclient.newBase: one message for every refusal. The text is not trimmed. */
 export function normalizeBaseUrl(raw: string): URL {
-  let u: URL;
-  try { u = new URL(raw.trim()); } catch { throw new NetworkError("the server address is not a valid URL", true); }
-  if (u.protocol !== "https:" && u.protocol !== "http:") throw new NetworkError("the server address must start with https:// or http://", true);
-  if (u.username || u.password) throw new NetworkError("the server address must not contain a user name or password", true);
-  if (u.search || u.hash) throw new NetworkError("the server address must not contain a query or fragment", true);
+  if (serverUrlProblem(raw) !== null) throw new NetworkError(NEW_BASE_MSG, true);
+  const u = new URL(raw);
   u.pathname = u.pathname.replace(/\/+$/, "");
   return u;
 }
@@ -124,8 +123,15 @@ export class ApiClient {
   /** Self-service key (docs/PLAN-keys.md). The server revokes the caller's current key; 429 carries nextAllowedAt. */
   async generateKey(scope: "ingest" | "view", label: string, replaces = "", signal?: AbortSignal): Promise<GeneratedKey> {
     const body = new TextEncoder().encode(JSON.stringify({ scope, label, ...(replaces ? { replaces } : {}) }));
-    const { value } = await this.do<GeneratedKey>({ method: "POST", path: "/v1/keys/self", body }, signal);
+    const { value } = await this.do<GeneratedKey>({ method: "POST", path: "/v1/keys/self", body, once: true }, signal);
     return value;
+  }
+
+  async layers(ruleset: Ruleset | "", signal?: AbortSignal): Promise<LayerInfo[]> {
+    const q = new URLSearchParams();
+    if (ruleset) q.set("ruleset", ruleset);
+    const { value } = await this.do<{ layers: LayerInfo[] }>({ method: "GET", path: "/v1/layers", query: q, cached: true }, signal);
+    return value.layers ?? [];
   }
 
   async charts(signal?: AbortSignal): Promise<Chart[]> {
@@ -133,7 +139,7 @@ export class ApiClient {
     return value.charts ?? [];
   }
 
-  private async do<T>(c: { method: "GET" | "POST"; path: string; query?: URLSearchParams; body?: Uint8Array; gzip?: boolean; cached?: boolean }, signal?: AbortSignal): Promise<{ value: T; notModified: boolean }> {
+  private async do<T>(c: { method: "GET" | "POST"; path: string; query?: URLSearchParams; body?: Uint8Array; gzip?: boolean; cached?: boolean; once?: boolean }, signal?: AbortSignal): Promise<{ value: T; notModified: boolean }> {
     if (c.query) c.query.sort();                                   // canonical cache key
     const qs = c.query && [...c.query].length > 0 ? "?" + c.query.toString() : "";
     const url = this.base.origin + this.base.pathname.replace(/\/+$/, "") + c.path + qs;
@@ -146,7 +152,7 @@ export class ApiClient {
       if (hit) headers["If-None-Match"] = hit.etag;
       let res: HttpResponse | undefined, err: unknown;
       try { res = await this.o.transport({ method: c.method, url, headers, body: c.body, timeoutMs: this.opt.timeoutMs, signal }); } catch (e) { err = e; }
-      const d = classify(res?.status ?? 0, err, attempt, res?.headers["retry-after"], this.opt.now(), this.opt.random);
+      const d = c.once ? { retry: false as const } : classify(res?.status ?? 0, err, attempt, res?.headers["retry-after"], this.opt.now(), this.opt.random);
       if (!d.retry) return this.finish<T>(c.cached === true, cacheKey, res, err);
       await this.opt.sleep(d.waitMs, signal);
     }

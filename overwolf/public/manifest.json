@@ -36,6 +36,6 @@
     "game_targeting": { "type": "dedicated", "game_ids": [765] },
     "launch_events": [{ "event": "GameLaunch", "event_data": { "game_ids": [765] }, "start_minimized": true }],
     "extra-objects": {},
-    "externally_connectable": { "matches": ["https://*.amazonaws.com", "https://*.execute-api.us-east-1.amazonaws.com", "http://localhost", "http://127.0.0.1"] }
+    "externally_connectable": { "matches": ["https://crimson-ledger.dev", "https://*.crimson-ledger.dev", "https://*.amazonaws.com","https://*.execute-api.us-east-1.amazonaws.com", "http://localhost", "http://127.0.0.1"] }
   }
 }

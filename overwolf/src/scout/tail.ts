@@ -7,6 +7,8 @@ export interface TailOptions {
   dir: string;
   onLine: (line: string, fileIsNew: boolean) => void;
   onStatus: (msg: string) => void;
+  /** A log file was found and is being followed (Go: tailer OnFile). */
+  onFile?: (name: string) => void;
   /** Re-check interval for a newer log file. */
   pollMs?: number;
   schedule?: (fn: () => void, ms: number) => () => void;
@@ -52,6 +54,7 @@ export class LogTail {
     this.seq++;
     const id = this.listenerId();
     this.o.onStatus(`Following ${name}`);
+    this.o.onFile?.(name);
     await this.o.io.listen(id, joinPath(this.o.dir, name), { skipToEnd: false },
       (line) => { if (!this.stopped && this.current === name) this.o.onLine(line, !first); },
       (reason) => { if (!this.stopped && this.current === name && reason !== "truncated") { this.o.onStatus(`Log stream ended (${reason})`); this.current = ""; } });

@@ -85,7 +85,7 @@ describe("ScoutPipeline", () => {
     const { pipeline, clock, outbox } = await setup(async (b) => { bodies.push(new TextDecoder().decode(b)); if (fail) throw new NetworkError("down"); return OK; });
     feedOne(pipeline);
     await pipeline.tick();
-    expect(pipeline.status(true)).toMatchObject({ state: "error", reason: "Can't reach the server", queued: 1 });
+    expect(pipeline.status(true)).toMatchObject({ state: "error", reason: "Can't reach the server. Will keep trying.", queued: 1 });
     await pipeline.tick(); expect(bodies).toHaveLength(1);                   // inside the 1 s backoff: no attempt
     clock.advance(1001); await pipeline.tick(); expect(bodies).toHaveLength(2);
     clock.advance(1500); await pipeline.tick(); expect(bodies).toHaveLength(2);        // 2 s backoff now
@@ -97,29 +97,29 @@ describe("ScoutPipeline", () => {
     const { pipeline, clock } = await setup(async () => { throw new NetworkError("down"); });
     feedOne(pipeline); await pipeline.tick();
     for (let i = 0; i < 12; i++) { clock.advance(BACKOFF_MAX_MS + 1); await pipeline.tick(); }
-    expect(pipeline.status(true).activity.at(-1)).toMatch(/retrying in 60 s/);
+    expect(pipeline.status(true).activity.at(-1)).toMatch(/^\d\d:\d\d:\d\d {2}Can't reach the server\. Will keep trying\.$/);
   });
   it("401/403 stops with KeyRejectedError and keeps the ping", async () => {
     const { pipeline, outbox } = await setup(async () => { throw new ApiError(401, "unauthorized", "", ""); });
     feedOne(pipeline);
     await expect(pipeline.tick()).rejects.toBeInstanceOf(KeyRejectedError);
-    expect(pipeline.status(false)).toMatchObject({ state: "error", reason: "The server rejected the API key" });
+    expect(pipeline.status(false)).toMatchObject({ state: "error", reason: "API key rejected. Check the key and press Start." });
+    expect(pipeline.status(false).activity.at(-1)).toMatch(/ {2}API key rejected$/);
     expect(outbox.length).toBe(1);
   });
-  it("a permanent API error drops the ping and shows only the code", async () => {
+  it("a permanent API error drops the ping and shows the code and the server's reason", async () => {
     const { pipeline, outbox } = await setup(async () => { throw new ApiError(400, "bad_ping", "details here", "r"); });
     feedOne(pipeline); await pipeline.tick();
     expect(outbox.length).toBe(0);
-    expect(pipeline.status(true).activity.at(-1)).toContain("bad_ping");
-    expect(pipeline.status(true).activity.join("\n")).not.toContain("details here");
+    expect(pipeline.status(true).activity.at(-1)).toMatch(/ {2}The server refused a batch \(bad_ping: details here\)\.$/);
   });
-  it("an invalid ping is skipped with its path only and never queued", async () => {
+  it("an invalid ping is skipped without content and never queued", async () => {
     const { pipeline, outbox } = await setup(async () => OK);
     pipeline.feedLine(MAP_DUN);
     pipeline.feedLine(advLine({ src: "Player-1-0000AAAA", srcName: "A\u200b-Realm-PvP-US", srcFlags: "0x548", x: -5000, y: 0, mapId: 1426, ts: "11/10/2026 15:11:47.000-6" }));
     await pipeline.tick();
     expect(outbox.length).toBe(0);
-    expect(pipeline.status(true).activity.at(-1)).toMatch(/skipped an invalid batch \(contacts\[0\]\.name\)/);
+    expect(pipeline.status(true).activity.at(-1)).toMatch(/ {2}A batch was not valid and was skipped\.$/);
   });
   it("activity is bounded and the key never appears", async () => {
     const { pipeline } = await setup(async () => OK);

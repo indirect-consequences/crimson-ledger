@@ -259,7 +259,7 @@ func (p *Pipeline) drain(ctx context.Context) (wait bool, err error) {
 			return true, nil
 		default:
 			p.o.Queue.Pop()
-			p.activity("The server refused a batch (" + errCode(serr) + ").")
+			p.activity("The server refused a batch (" + errCode(serr) + errDetail(serr) + ").")
 		}
 	}
 }
@@ -269,6 +269,15 @@ func (p *Pipeline) sent() {
 	p.Stats.PingsSent.Add(1)
 	p.Stats.LastSuccess.Store(p.o.Clock.Now().UnixMilli())
 	p.setState(StateUploading, "")
+}
+
+// errDetail is ": <server message>" when the server said why, so the log shows which field it disliked.
+func errDetail(err error) string {
+	var ae *apiclient.APIError
+	if errors.As(err, &ae) && ae.Message != "" {
+		return ": " + ae.Message
+	}
+	return ""
 }
 
 func errCode(err error) string {

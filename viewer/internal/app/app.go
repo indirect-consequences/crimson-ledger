@@ -55,7 +55,7 @@ const (
 	bountyLimit    = 100
 	callTimeout    = 15 * time.Second
 	sweepMaxAgeSec = 900
-	defaultRuleset = domain.Ruleset("normal") // the API needs a concrete ruleset; "auto" in viewer.json means this
+	defaultRuleset = domain.Ruleset("pvp") // the API needs a concrete ruleset; "auto" in viewer.json means this
 )
 
 // targetNameRE is what may reach the clipboard: letters (any script), spaces, apostrophes and hyphens.

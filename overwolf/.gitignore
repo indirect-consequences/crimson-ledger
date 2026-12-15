@@ -3,3 +3,4 @@ dist/
 release/
 coverage/
 public/maps/
+public/ui/

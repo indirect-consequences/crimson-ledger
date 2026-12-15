@@ -204,10 +204,10 @@ func TestApp_SetRuleset_RejectsUnknownAndSavesKnown(t *testing.T) {
 	}
 }
 
-func TestApp_View_AutoRulesetBecomesNormal(t *testing.T) {
+func TestApp_View_AutoRulesetBecomesPvP(t *testing.T) {
 	a, _, _ := newApp(t, &fakeClient{}, cfgWithKey(), nil)
 	v, _ := a.View()
-	if v.Ruleset != "normal" || !v.Configured {
+	if v.Ruleset != "pvp" || !v.Configured {
 		t.Fatalf("%+v", v)
 	}
 }

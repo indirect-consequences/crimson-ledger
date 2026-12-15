@@ -8,6 +8,7 @@ export const DEFAULT_WOW_DIRS: readonly string[] = [
   "C:\\Program Files\\World of Warcraft",
   "D:\\Games\\World of Warcraft",
   "D:\\World of Warcraft",
+  "E:\\Games\\World of Warcraft",
 ];
 
 const join = (a: string, b: string): string => a.replace(/[\\/]+$/, "") + "\\" + b;

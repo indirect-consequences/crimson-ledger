@@ -17,7 +17,7 @@ export interface PollerOptions {
   ruleset: () => Ruleset;           // read each sweep so a ruleset change applies without rebuilding
   intervalMs?: number;
   publish: (r: SweepResult) => void;
-  onState?: (s: PollState, message: string) => void;
+  onState?: (s: PollState, message: string, err?: unknown) => void;
   random?: () => number;
 }
 
@@ -56,9 +56,9 @@ export class Poller {
       return nextDelay(this.interval, 0, this.o.random ?? Math.random);
     } catch (e) {
       if (this.stopped || (e instanceof DOMException && e.name === "AbortError")) return null;
-      if (isAuth(e)) { this.set("authFailed", "The server rejected the view key."); return null; }
+      if (isAuth(e)) { this.set("authFailed", safeMessage(e), e); return null; }
       this.failures++;
-      this.set("error", safeMessage(e));
+      this.set("error", safeMessage(e), e);
       return nextDelay(this.interval, this.failures, this.o.random ?? Math.random);
     }
   }
@@ -69,5 +69,10 @@ export class Poller {
     this.timer = setTimeout(() => { void this.loop(); }, delay);
   }
 
-  private set(s: PollState, msg: string): void { this.state = s; this.o.onState?.(s, msg); }
+  /** Go publishes a state only when it changes (and every failure); a steady "ok" is silent. */
+  private set(s: PollState, msg: string, err?: unknown): void {
+    const changed = s !== this.state;
+    this.state = s;
+    if (changed || s === "error" || s === "authFailed") this.o.onState?.(s, msg, err);
+  }
 }

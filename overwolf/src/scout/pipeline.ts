@@ -3,7 +3,8 @@
 import { Batcher } from "../core/batcher";
 import { BadLineError, isContextLine, lineTime, parseLine } from "../core/parser";
 import { validatePing } from "../core/validate";
-import { isAuth, isRetryable, redact, safeMessage } from "../net/errors";
+import { ApiError, isAuth, isRetryable, redact } from "../net/errors";
+import { MSG } from "./strings";
 import type { PingResult } from "../net/client";
 import type { Ping } from "../core/types";
 import { Outbox } from "./outbox";
@@ -25,6 +26,20 @@ export interface PipelineOptions {
   now: () => number;
   /** While set, lines older than this (epoch ms) only update zone/map context. Start with the app's start time. */
   catchUpUntilMs?: number;
+  /** The activity list, owned by the controller so it survives Stop and Start (Go keeps it on App). */
+  activity?: string[];
+  /** Outbox.dropped when this run began: the page shows drops per run, like Go's per-run queue. */
+  droppedAtStart?: number;
+}
+
+/** One activity line: local HH:MM:SS, two spaces, the redacted message (app.Log). */
+export function logLine(nowMs: number, msg: string): string {
+  const d = new Date(nowMs), p = (n: number): string => String(n).padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}  ${redact(msg)}`;
+}
+export function pushActivity(list: string[], nowMs: number, msg: string): void {
+  list.push(logLine(nowMs, msg));
+  if (list.length > ACTIVITY_MAX) list.splice(0, list.length - ACTIVITY_MAX);
 }
 
 export class KeyRejectedError extends Error { constructor() { super("the server rejected the API key"); this.name = "KeyRejectedError"; } }
@@ -40,13 +55,18 @@ export class ScoutPipeline {
   private lastSuccess = 0;
   private state: ScoutState = "watching";
   private reason = "";
-  private activity: string[] = [];
+  private activity: string[];
   private backoffMs = 0;
   private nextAttemptAt = 0;
   private catchingUp: boolean;
   private busy = false;
 
-  constructor(private o: PipelineOptions) { this.catchingUp = o.catchUpUntilMs !== undefined; }
+  constructor(private o: PipelineOptions) { this.catchingUp = o.catchUpUntilMs !== undefined; this.activity = o.activity ?? []; }
+
+  /** The controller sets the first states (Go: app.setState). */
+  setStatus(state: ScoutState, reason: string): void { this.state = state; this.reason = reason; }
+  /** A log file was found: "Started." becomes "Reading the newest combat log." (app.noteFile). */
+  fileOpened(): void { if (this.state === "watching") this.setStatus("uploading", MSG.reading); }
 
   get isCatchingUp(): boolean { return this.catchingUp; }
   /** A rotated (brand new) log has nothing old in it: stop skipping. */
@@ -76,25 +96,22 @@ export class ScoutPipeline {
   /** Final drain attempt on stop, bounded by the caller's signal. */
   async finalFlush(signal?: AbortSignal): Promise<void> {
     this.nextAttemptAt = 0;
-    try { await this.tick(signal); } catch (e) { if (!(e instanceof KeyRejectedError)) this.log("final upload failed"); }
+    try { await this.tick(signal); } catch { /* a rejected key is already in the status; any other failure is retried next run */ }
   }
 
   status(running: boolean, queued = this.o.outbox.length): ScoutStatus {
     return {
-      state: running ? this.state : this.state === "error" ? "error" : "paused", reason: this.reason, running,
+      state: running ? this.state : this.state === "error" ? "error" : "paused", reason: running || this.state === "error" ? this.reason : MSG.stopped, running,
       lines: this.lines, contacts: this.o.batcher.contactsSent, pingsSent: this.pingsSent,
-      queued, dropped: this.o.outbox.dropped, lastSuccess: this.lastSuccess, activity: [...this.activity],
+      queued, dropped: this.o.outbox.dropped - (this.o.droppedAtStart ?? 0), lastSuccess: this.lastSuccess, activity: [...this.activity],
     };
   }
 
-  log(msg: string): void {
-    this.activity.push(`${new Date(this.o.now()).toISOString().slice(11, 19)} ${redact(msg)}`);
-    if (this.activity.length > ACTIVITY_MAX) this.activity.splice(0, this.activity.length - ACTIVITY_MAX);
-  }
+  log(msg: string): void { pushActivity(this.activity, this.o.now(), msg); }
 
   private async enqueue(p: Ping): Promise<void> {
-    try { validatePing(p, this.o.now()); } catch (e) {
-      this.log(`skipped an invalid batch (${(e as { path?: string }).path ?? "unknown field"})`); // path only, never content
+    try { validatePing(p, this.o.now()); } catch {
+      this.log(MSG.invalidBatch);                                      // no content, like Go
       return;
     }
     await this.o.outbox.push(new TextEncoder().encode(JSON.stringify(p)));
@@ -106,22 +123,21 @@ export class ScoutPipeline {
       const body = await this.o.outbox.peek();
       if (!body) return;
       try {
-        const res = await this.o.uploader.postRaw(body, signal);
+        await this.o.uploader.postRaw(body, signal);
         await this.o.outbox.pop();
         this.pingsSent++; this.lastSuccess = this.o.now(); this.backoffMs = 0; this.nextAttemptAt = 0;
-        this.state = "uploading"; this.reason = "";
-        if (res.duplicate) this.log("server already had a batch (duplicate)");
+        this.setStatus("uploading", MSG.reading);
       } catch (e) {
-        if (isAuth(e)) { this.state = "error"; this.reason = "The server rejected the API key"; this.log(this.reason); throw new KeyRejectedError(); }
+        if (isAuth(e)) { this.log("API key rejected"); this.setStatus("error", MSG.keyRejected); throw new KeyRejectedError(); }
         if (isRetryable(e)) {
           this.backoffMs = this.backoffMs === 0 ? BACKOFF_START_MS : Math.min(this.backoffMs * 2, BACKOFF_MAX_MS);
           this.nextAttemptAt = this.o.now() + this.backoffMs;
-          this.state = "error"; this.reason = "Can't reach the server";
-          this.log(`${this.reason}; retrying in ${Math.round(this.backoffMs / 1000)} s`);
+          this.setStatus("error", MSG.cantReach); this.log(MSG.cantReach);
           return;
         }
         await this.o.outbox.pop();                                       // permanent: drop, show the code only
-        this.log(`server refused a batch (${(e as { code?: string }).code ?? safeMessage(e).slice(0, 40)})`);
+        const ae = e instanceof ApiError ? e : undefined;
+        this.log(`The server refused a batch (${ae?.code ?? "error"}${ae?.detail ? ": " + ae.detail : ""}).`);
       }
     }
   }

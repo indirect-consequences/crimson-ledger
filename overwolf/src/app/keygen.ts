@@ -10,9 +10,10 @@ export async function generateAndStore(app: "scout" | "ledger", api: KeyApi, set
   try {
     const k = await api.generateKey(app === "scout" ? "ingest" : "view", label);
     const r = settings.setKey(app, k.key);
-    return r.ok ? { ok: true, nextAllowedAt: k.nextAllowedAt } : { ok: false, message: r.message };
+    return r.ok ? { ok: true, nextAllowedAt: k.nextAllowedAt } : { ok: false, message: `the new key could not be saved: ${r.message}` };
   } catch (e) {
-    if (e instanceof ApiError && e.status === 429) return { ok: false, message: "You can generate one key per day. Try again later." };
-    return { ok: false, message: safeMessage(e) };
+    if (e instanceof ApiError && e.code === "key_rate_limited") return { ok: false, message: "You can generate one key per day. Try again later." };
+    if (e instanceof ApiError && e.code === "self_keys_disabled") return { ok: false, message: "This server does not hand out keys. Ask its owner for one." };
+    return { ok: false, message: `could not generate a key: ${safeMessage(e)}` };
   }
 }

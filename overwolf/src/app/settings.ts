@@ -4,6 +4,7 @@ import type { KeyValue } from "../platform/ports";
 import { normalizeBaseUrl } from "../net/client";
 import { MASK } from "../net/errors";
 import { parseRuleset } from "../core/ruleset";
+import { isLayerKey } from "./bridge/config-rules";
 
 export interface ScoutSettings {
   serverUrl: string; apiKey: string; logsDir: string;
@@ -62,12 +63,15 @@ export class SettingsStore {
     const bad = checkServer(next.serverUrl) ?? checkKey(next.apiKey)
       ?? (next.ruleset !== "auto" && !parseRuleset(next.ruleset) ? "Unknown realm type." : null)
       ?? (![0, 90, 180, 270].includes(next.orientation) ? "Unknown orientation." : null)
-      ?? (next.layer !== "" && !/^\d+-\d+$/.test(next.layer) ? "Unknown layer." : null)
+      ?? (next.layer !== "" && !isLayerKey(next.layer) ? "Unknown layer." : null)
       ?? (next.wowDir.length > 260 ? "The WoW folder path is too long." : null);
     if (bad) return { ok: false, message: bad };
     this.kv.set("crimson.ledger", JSON.stringify({ ...next, apiKey: next.apiKey ?? old.apiKey }));
     return { ok: true };
   }
+
+  /** Change fields the page edits without the settings form (map, layer ...). Key and server are untouched. */
+  patchLedger(p: Partial<Omit<LedgerSettings, "apiKey" | "serverUrl">>): void { this.kv.set("crimson.ledger", JSON.stringify({ ...this.ledger(), ...p })); }
 
   /** Store a freshly generated key (never shown again). */
   setKey(app: "scout" | "ledger", key: string): SaveResult {
@@ -91,4 +95,4 @@ function checkKey(k: string | null): string | null {
 
 const newInstallId = (): string => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
 
-export const effectiveRuleset = (s: string): "normal" | "pvp" | "rp" | "rppvp" => parseRuleset(s === "auto" ? "normal" : s) ?? "normal";
+export const effectiveRuleset = (s: string): "normal" | "pvp" | "rp" | "rppvp" => parseRuleset(s === "auto" ? "pvp" : s) ?? "pvp";

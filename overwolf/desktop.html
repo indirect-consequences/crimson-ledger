@@ -1,12 +1,16 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https: http:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Crimson Ledger</title>
-<link rel="stylesheet" href="/src/app/ui/app.css"></head>
+<link rel="stylesheet" href="/ui/shell.css"></head>
 <body>
-<header class="titlebar"><div id="drag" class="drag">Crimson Ledger</div><button id="min" type="button" aria-label="Minimize">&minus;</button><button id="close" type="button" aria-label="Close">&times;</button></header>
-<div id="banner" class="banner" hidden></div>
-<div id="app" class="shell"></div>
+<nav id="bar" class="bar" role="tablist" aria-orientation="vertical" aria-label="Apps"></nav>
+<main id="content" class="content"></main>
+<!-- The Go app's own pages, assembled by scripts/build-ui.mjs. Order: key field, shell, one script per app. -->
+<script src="/ui/keyfield.js"></script>
+<script src="/ui/shell.js"></script>
+<script src="/ui/scout.js"></script>
+<script src="/ui/ledger.js"></script>
 <script type="module" src="/src/app/desktop.ts"></script>
 </body></html>

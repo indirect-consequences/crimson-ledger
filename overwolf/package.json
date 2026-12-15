@@ -13,7 +13,7 @@
     "lint": "eslint src tests scripts",
     "test": "vitest run",
     "test:cov": "vitest run --coverage",
-    "build": "node scripts/prepare-assets.mjs && vite build && node scripts/finalize-manifest.mjs",
+    "build": "node scripts/prepare-assets.mjs && node scripts/build-ui.mjs && vite build && node scripts/finalize-manifest.mjs",
     "check:manifest": "node scripts/check-manifest.mjs",
     "package": "node scripts/package-opk.mjs",
     "check": "npm run typecheck && npm run lint && npm run test:cov && npm run build && npm run check:manifest",

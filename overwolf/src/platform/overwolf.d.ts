@@ -10,6 +10,9 @@ declare namespace overwolf {
     function exist(path: string, cb: (r: Result & { exist?: boolean }) => void): void;
     function listenOnFile(id: string, path: string, options: { skipToEnd?: boolean; encoding?: string }, cb: (r: ListenResult) => void): void;
     function stopFileListener(id: string): void;
+    function readFileContents(path: string, encoding: string, cb: (r: Result & { content?: string }) => void): void;
+    function writeFileContents(path: string, content: string, encoding: string, triggerUacIfRequired: boolean, cb: (r: Result) => void): void;
+    const paths: { localAppData?: string; documents?: string };
   }
   namespace games {
     interface RunningGameInfo { id: number; classId: number; isRunning: boolean; title?: string }
@@ -26,6 +29,9 @@ declare namespace overwolf {
     function close(id: string, cb?: (r: Result) => void): void;
     function dragMove(id: string): void;
     function getCurrentWindow(cb: (r: WindowResult) => void): void;
+  }
+  namespace utils {
+    function placeOnClipboard(text: string): void;
   }
   namespace extensions {
     const onAppLaunchTriggered: { addListener(cb: (e: { origin: string }) => void): void };
