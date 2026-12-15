@@ -62,4 +62,4 @@ func newDynamoStore(t *testing.T, _ *storetest.FakeClock) store.Store {
 	return New(db, newTable(t, db))
 }
 
-func TestStore_Contract(t *testing.T) { storetest.Run(t, newDynamoStore, storetest.NoPrune(), storetest.NoLayers()) }
+func TestStore_Contract(t *testing.T) { storetest.Run(t, newDynamoStore, storetest.NoPrune()) }

@@ -10,10 +10,7 @@ import (
 // Option tunes the suite for an implementation's capabilities.
 type Option func(*config)
 
-type config struct{ noPrune, noLayers bool }
-
-// NoLayers skips rule 14 for stores that do not keep layers yet (DynamoDB).
-func NoLayers() Option { return func(c *config) { c.noLayers = true } }
+type config struct{ noPrune bool }
 
 // NoPrune skips rule 11 for stores whose retention is done elsewhere (DynamoDB TTL).
 func NoPrune() Option { return func(c *config) { c.noPrune = true } }
@@ -47,9 +44,6 @@ func Run(t *testing.T, newStore func(t *testing.T, clock *FakeClock) store.Store
 		t.Run(r.name, func(t *testing.T) {
 			if cfg.noPrune && r.name == "rule_11_prune_old_data" {
 				t.Skip("store opted out of Prune")
-			}
-			if cfg.noLayers && r.name == "rule_14_layers_stored_labelled_and_filtered" {
-				t.Skip("store does not keep layers yet")
 			}
 			clock := NewFakeClock()
 			s := newStore(t, clock)

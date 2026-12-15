@@ -41,6 +41,8 @@ type acceptedResponse struct {
 	Contacts int  `json:"contacts"`
 	Fixes    int  `json:"fixes"`
 	Kills    int  `json:"kills"`
+	// Filtered counts the fixes and kills dropped because they were seen in a battleground or an arena.
+	Filtered int `json:"filtered,omitempty"`
 }
 
 type duplicateResponse struct {
@@ -69,6 +71,14 @@ func (s *server) handlePing(w http.ResponseWriter, r *http.Request) {
 	}
 	key, _ := PrincipalFrom(r.Context())
 	now := s.now()
+	// Battlegrounds and arenas are not the open world this service maps: drop them here, whatever scout sent them.
+	// A ping that was only that is answered like an accepted one (nothing to retry) and never reaches the store.
+	p, filtered := domain.StripInstancedPvP(p)
+	if filtered > 0 && len(p.Contacts) == 0 && len(p.Kills) == 0 {
+		s.log.Info("ping filtered", "requestId", requestIDOf(r), "keyId", key.KeyID, "filtered", filtered)
+		writeJSON(w, http.StatusOK, acceptedResponse{Accepted: true, Filtered: filtered})
+		return
+	}
 	if wait := s.quota.over(key.KeyID, p, now); wait > 0 {
 		writeRateLimited(w, r, wait)
 		return
@@ -87,8 +97,8 @@ func (s *server) handlePing(w http.ResponseWriter, r *http.Request) {
 	}
 	s.quota.charge(key.KeyID, p, now)
 	s.log.Info("ping accepted", "requestId", requestIDOf(r), "keyId", key.KeyID,
-		"contacts", res.Contacts, "fixes", res.Fixes, "kills", res.Kills)
-	writeJSON(w, http.StatusOK, acceptedResponse{true, res.Contacts, res.Fixes, res.Kills})
+		"contacts", res.Contacts, "fixes", res.Fixes, "kills", res.Kills, "filtered", filtered)
+	writeJSON(w, http.StatusOK, acceptedResponse{true, res.Contacts, res.Fixes, res.Kills, filtered})
 }
 
 // readPing decodes and validates the request body into a Ping.

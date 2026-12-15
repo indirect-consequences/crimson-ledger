@@ -73,6 +73,31 @@ func rule14Layers(e *env) {
 			e.t.Errorf("new layer on server 6835 should be Layer 3, got %s", l.Label)
 		}
 	}
+	// The layer belongs to the contact's newest fix: a newer fix without a layer clears it, an older ping changes nothing,
+	// and a ping without any fix leaves it alone.
+	layerOf := func(g string) string {
+		rows, err := e.s.Sweep(e.ctx, store.SweepQuery{Ruleset: domain.RulesetPvP, Now: e.clock.Now(), GUID: g})
+		if err != nil || len(rows) != 1 {
+			e.t.Fatalf("Sweep(%s): %v %+v", g, err, rows)
+		}
+		return rows[0].Layer
+	}
+	t3, t4, t5 := e.ago(90*time.Second), e.ago(60*time.Second), e.ago(30*time.Second)
+	e.apply(e.aPing(withContacts(aContact(guid(60), "Ann", t4, aFix(t4, 1411, 6, 6))))) // layerless and newer
+	if got := layerOf(guid(60)); got != "" {
+		e.t.Errorf("a newer layerless fix must clear the layer, got %q", got)
+	}
+	old := e.aPing(withContacts(aContact(guid(60), "Ann", t3, fix(t3, "6835-12")))) // older than the layerless one
+	e.apply(old)
+	if got := layerOf(guid(60)); got != "" {
+		e.t.Errorf("an older ping must not bring a layer back, got %q", got)
+	}
+	e.apply(e.aPing(withContacts(aContact(guid(60), "Ann", t5, fix(t5, "6835-12")))))
+	e.apply(e.aPing(withContacts(aContact(guid(60), "Ann", e.ago(10*time.Second))))) // no fix at all
+	if got := layerOf(guid(60)); got != "6835-12" {
+		e.t.Errorf("a ping without a fix must keep the layer, got %q", got)
+	}
+
 	// Other rulesets are isolated.
 	if other, _ := e.s.Layers(e.ctx, domain.RulesetRP); len(other) != 0 {
 		e.t.Errorf("rp ruleset should have no layers: %+v", other)

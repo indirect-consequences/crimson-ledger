@@ -31,6 +31,20 @@ test("hitTest: nearest blip inside its radius, none outside", () => {
   assert.equal(radar.hitTest(hits, 13, 10), "b");
   assert.equal(radar.hitTest(hits, 100, 100), null);
 });
+test("hitTest: a trail dot under a live dot never swallows the click (the un-select bug)", () => {
+  const hits = [{ x: 10, y: 10, r: 6, fix: { t: 1 }, name: "n", guid: "g" }, { x: 10, y: 10, r: 9, contact: "live" }];
+  for (const dx of [0, 3, 5.9, 7, 8.9]) assert.equal(radar.hitTest(hits, 10 + dx, 10), "live", "dx=" + dx);
+  assert.equal(radar.hitTest(hits, 10 + 9.5, 10), null);
+});
+test("hitTest: a trail dot alone is not a click target", () => {
+  assert.equal(radar.hitTest([{ x: 10, y: 10, r: 6, fix: {} }], 10, 10), null);
+});
+test("hitTarget: live dot first, else the nearest trail dot", () => {
+  const trail = { x: 10, y: 10, r: 6, fix: {} }, live = { x: 12, y: 10, r: 9, contact: "c" };
+  assert.equal(radar.hitTarget([trail, live], 10, 10), live);
+  assert.equal(radar.hitTarget([trail], 10, 10), trail);
+  assert.equal(radar.hitTarget([trail, live], 40, 40), null);
+});
 test("stale after five minutes", () => {
   assert.equal(radar.isStale({ lastSeen: 0 }, radar.STALE_MS + 1), true);
   assert.equal(radar.isStale({ lastSeen: 0 }, radar.STALE_MS), false);

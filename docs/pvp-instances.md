@@ -1,0 +1,19 @@
+# Battlegrounds and arenas are never recorded
+
+Competitive instanced PvP is not part of the open-world map. Three layers refuse it:
+
+1. **API (authoritative)** - `internal/apiserver/ingest.go` calls `domain.StripInstancedPvP`. A fix or kill is dropped when its UiMap id is a battleground map, or when a chart in the same ping names its map as a battleground or arena. Contacts whose fixes are all dropped are dropped whole. A ping with nothing left answers `{"accepted":true,"filtered":N}` (so no scout retries) and never reaches the store. Works for every scout version.
+2. **Go scout** (`logger/internal/pipeline/batcher.go`) and 3. **Overwolf scout** (`overwolf/src/core/batcher.ts`) stop recording from the moment the log owner enters one: `ZONE_CHANGE,<instanceId>,"<name>",<difficulty>` with a listed instance id or name, or (log that starts inside) a Creature/Vehicle GUID whose instance field is a listed id. A later `ZONE_CHANGE` to anything else restores recording.
+
+## Evidence for the identifiers
+- **Instance field of GUIDs (observed).** In the 11 local Forever combat logs (1.60.1) Creature GUIDs carry 0 in the open world, and the map id inside instances: 34 (Stockade), 33, 43, 47, 229/230, 289, 329, 429 and 3065, the same ids Forever's own tables use (QuestieDB `instanceIdToAreaId`; `dungeons.lua`: 3065 The Hall of Thanes).
+- **ZONE_CHANGE field 1 (documented, NOT observed locally).** Every ZONE_CHANGE in the local logs has id 0 or 1, and none of the dungeon visits logged an instance ZONE_CHANGE, so the client may not write one on instance entry. The Chronicle parser issue #1734 shows `ZONE_CHANGE,489,"Warsong Gulch",0` and `Creature GUIDs carry 489-30111` for a real Forever battleground. Because of this the GUID signal is a primary signal, not only a fallback.
+- **Battleground ids on Forever:** 30, 489, 529 (QuestieDB "Forever DBC 1.60.1": Alterac Valley, Warsong Gulch, Arathi Basin) and 3005 (Battle for Gilneas, "Forever DBC 1.60.1.70291"). UiMap 1459/1460/1461 are those three on Forever (`uiMapIdToAreaId`). No Forever table lists an arena.
+- **All other ids** (Eye of the Storm, Strand, Isle of Conquest, Twin Peaks, the arenas, ...) come from the Warcraft wiki `InstanceID`/`UiMapID` tables and, for 559/562/572, from common knowledge of the Burning Crusade arenas. They were only partly re-checked (91, 92, 93, 112, 128, 169, 206 confirmed on the wiki; 837, 844, 859, 907, 2162, 2345 and most arena ids not re-verified). Forever has no known use for them, so they only matter if Forever adds those maps; none collides with an id in Forever's instance, UiMap or dungeon tables.
+- **Names:** none of the listed names is a Forever open-world zone in the Questie zone tables. A chart name never blocks a chart whose UiMap id is in Forever's open-world range 1411-1458.
+- Not listed on purpose: Forever's dungeon "Ruins of Lordaeron" (instance 2999, so neither the id nor the name), Wintergrasp (open world in Wrath), Brawl'gar Arena (an Orgrimmar venue).
+
+## Behaviour and limits
+- Scout: recording turns off on a listed ZONE_CHANGE or a listed GUID instance, and back on only at a continent ZONE_CHANGE (0, 1, 530, 571) or an open-world creature GUID (instance 0); a sub-zone line inside a battleground changes nothing. MAP_CHANGE still reaches the tracker (map bounds only; the server drops those charts).
+- API: matches UiMap ids and, as a fallback, chart names, so a Forever battleground whose UiMap id is unlisted is caught only if its chart is named. A filtered-only ping skips the per-key quota and the store (it is still size-limited and rate-limited per IP and key by the middleware); scouts do not read the new `filtered` field.
+- Skirmishes and brawls reuse battleground and arena ids. Data stored before this change is not purged and old charts for these maps stay listed until they age out. The Go and TS tables must stay equal (`overwolf/tests/pvp-zones.test.ts` compares them).

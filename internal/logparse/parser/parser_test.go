@@ -286,3 +286,13 @@ func TestUnitDiedUnconsciousFlag(t *testing.T) {
 	e, _ = ParseLine(swing, time.UTC)
 	eq(t, e.Unconscious, false)
 }
+
+func TestParseLine_ZoneChangeCarriesTheInstanceID(t *testing.T) {
+	ev, err := ParseLine(`11/10/2026 15:10:53.403-6  ZONE_CHANGE,489,"Warsong Gulch",0`, nil)
+	if err != nil || ev.ZoneID != 489 || ev.Zone != "Warsong Gulch" {
+		t.Fatalf("%+v %v", ev, err)
+	}
+	if ev, _ = ParseLine(`11/10/2026 15:10:53.403-6  ZONE_CHANGE,1,"Tanaris",0`, nil); ev.ZoneID != 1 {
+		t.Fatalf("zone id %d", ev.ZoneID)
+	}
+}

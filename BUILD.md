@@ -10,7 +10,7 @@ Go module `crimsonledger`. Three shipped executables (plus the two Lambda bootst
 
 Since 1.3.0 there are no `crimson-ledger` / `crimson-scout` launchers and no `lib/*-ui` binaries (docs/plans/merge-apps.md).
 
-All release builds use `-trimpath -ldflags "-s -w -X main.version=<VERSION>"` (`crimson-api` and `shell/cmd/crimson` declare `var version = "dev"`; Go silently ignores `-X` for a variable a `main` does not declare). The version is the single line in `VERSION` (currently `1.3.0`).
+All release builds use `-trimpath -ldflags "-s -w -X main.version=<VERSION>"` (`crimson-api` and `shell/cmd/crimson` declare `var version = "dev"`; Go silently ignores `-X` for a variable a `main` does not declare). The version is the single line in `VERSION` (currently `1.4.0`).
 
 ## Local development
 

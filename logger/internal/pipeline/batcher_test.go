@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"crimsonledger/internal/domain"
+	"crimsonledger/internal/logparse/layers"
 	"crimsonledger/internal/logparse/parser"
 )
 
@@ -192,5 +193,106 @@ func TestBatcher_StampsTheLayerOnPingFixesAndKills(t *testing.T) {
 	}
 	if err := domain.ValidatePing(p, t0.Add(time.Minute)); err != nil {
 		t.Fatalf("invalid ping: %v", err)
+	}
+}
+
+// A layered ping, then none after a zone change, then none once 30 minutes passed, then layered again after two sightings.
+func TestBatcher_PostsTheLayerOnlyWhileItHolds(t *testing.T) {
+	b := newBatcher("auto")
+	b.Apply(mapEv())
+	boar := "Creature-0-6835-0-11-1397-0000F38640"
+	other := "Creature-0-6835-0-12-1397-0000F38641"
+	b.Apply(parser.Event{Time: t0, Type: "ZONE_CHANGE", Zone: "Dun Morogh"})
+	b.Apply(hitEv(1, boar))
+	b.Apply(hitEv(2, boar))
+	layerOf := func(i int, at time.Time) string {
+		b.Apply(playerEvAt(i, at))
+		pings, err := b.Flush(at)
+		if err != nil || len(pings) == 0 {
+			t.Fatalf("flush: %v %d", err, len(pings))
+		}
+		return pings[0].Layer
+	}
+	if got := layerOf(1, t0.Add(3*time.Second)); got != "6835-11" {
+		t.Fatalf("first ping layer %q", got)
+	}
+	b.Apply(parser.Event{Time: t0.Add(10 * time.Second), Type: "ZONE_CHANGE", Zone: "Loch Modan"})
+	if got := layerOf(2, t0.Add(11*time.Second)); got != "" {
+		t.Fatalf("after a zone change the ping must carry no layer, got %q", got)
+	}
+	b.Apply(hitEv(20, other))
+	b.Apply(hitEv(21, other))
+	if got := layerOf(3, t0.Add(22*time.Second)); got != "6835-12" {
+		t.Fatalf("re-detected layer %q", got)
+	}
+	if got := layerOf(4, t0.Add(22*time.Second+layers.Lifetime+time.Second)); got != "" {
+		t.Fatalf("after 30 minutes the ping must carry no layer, got %q", got)
+	}
+	if b.Layer() != "" {
+		t.Fatalf("Batcher.Layer() must follow the same rule, got %q", b.Layer())
+	}
+}
+
+func playerEvAt(i int, at time.Time) parser.Event {
+	ev := playerEv(i)
+	ev.Time = at
+	return ev
+}
+
+// Nothing seen in a battleground or an arena is recorded, however the log shows it: the ZONE_CHANGE into it, or
+// (for a log that starts inside) the instance field of the creature GUIDs. Leaving restores recording.
+func TestBatcher_RecordsNothingInBattlegroundsAndArenas(t *testing.T) {
+	flushed := func(b *Batcher, i int, at time.Time) int {
+		b.Apply(playerEvAt(i, at))
+		pings, err := b.Flush(at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, p := range pings {
+			n += len(p.Contacts)
+		}
+		return n
+	}
+	b := newBatcher("auto")
+	b.Apply(mapEv())
+	b.Apply(parser.Event{Time: t0, Type: "ZONE_CHANGE", ZoneID: 0, Zone: "Stormwind City"})
+	if flushed(b, 1, t0.Add(time.Second)) != 1 {
+		t.Fatal("open world must be recorded")
+	}
+	b.Apply(parser.Event{Time: t0.Add(2 * time.Second), Type: "ZONE_CHANGE", ZoneID: 489, Zone: "Warsong Gulch"})
+	if got := flushed(b, 2, t0.Add(3*time.Second)); got != 0 {
+		t.Fatalf("Warsong Gulch: %d contacts recorded", got)
+	}
+	b.Apply(parser.Event{Time: t0.Add(4 * time.Second), Type: "ZONE_CHANGE", ZoneID: 0, Zone: "Eastern Kingdoms"})
+	if flushed(b, 3, t0.Add(5*time.Second)) != 1 {
+		t.Fatal("leaving the battleground must restore recording")
+	}
+	// An unknown id with an arena name is caught by the name; a dungeon with the same name as an old arena is not.
+	b.Apply(parser.Event{Time: t0.Add(6 * time.Second), Type: "ZONE_CHANGE", ZoneID: 4242, Zone: "Nagrand Arena"})
+	if flushed(b, 4, t0.Add(7*time.Second)) != 0 {
+		t.Fatal("an arena by name must not be recorded")
+	}
+	b.Apply(parser.Event{Time: t0.Add(7500 * time.Millisecond), Type: "ZONE_CHANGE", ZoneID: 0, Zone: "Tirisfal Glades"})
+	b.Apply(parser.Event{Time: t0.Add(8 * time.Second), Type: "ZONE_CHANGE", ZoneID: 2999, Zone: "Ruins of Lordaeron"})
+	if flushed(b, 5, t0.Add(9*time.Second)) != 1 {
+		t.Fatal("Forever's Ruins of Lordaeron is a dungeon, not an arena")
+	}
+	// Inside a battleground a sub-zone line with an unlisted id changes nothing; only a continent (or an open-world creature) ends it.
+	b.Apply(parser.Event{Time: t0.Add(10 * time.Second), Type: "ZONE_CHANGE", ZoneID: 489, Zone: "Warsong Gulch"})
+	b.Apply(parser.Event{Time: t0.Add(11 * time.Second), Type: "ZONE_CHANGE", ZoneID: 4242, Zone: "Silverwing Hold"})
+	if flushed(b, 7, t0.Add(12*time.Second)) != 0 {
+		t.Fatal("a sub-zone line must not re-enable recording inside a battleground")
+	}
+	b.Apply(hitEv(13, "Creature-0-6835-0-11-1397-0000F38640")) // an open-world creature: we are out
+	if flushed(b, 8, t0.Add(14*time.Second)) < 1 {
+		t.Fatal("an open-world creature must end the battleground state")
+	}
+	// A log that starts inside a battleground: no ZONE_CHANGE seen, the creature GUIDs name the map.
+	c := newBatcher("auto")
+	c.Apply(mapEv())
+	c.Apply(hitEv(1, "Creature-0-6835-489-30111-1397-0000F38640"))
+	if flushed(c, 6, t0.Add(2*time.Second)) != 0 {
+		t.Fatal("creatures of instance 489 must switch recording off")
 	}
 }

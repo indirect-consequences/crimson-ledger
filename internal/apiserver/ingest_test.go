@@ -366,3 +366,37 @@ func FuzzIngestBody(f *testing.F) {
 		}
 	})
 }
+
+func TestPing_BattlegroundAndArenaSightingsNeverReachTheStore(t *testing.T) {
+	hn := newHarness(t, nil)
+	got := recordStore(hn, okResult)
+	now := hn.clock.Now().UnixMilli()
+	body := pingJSON(t, hn, func(p *domain.Ping) {
+		p.Contacts = append(p.Contacts, domain.Contact{GUID: "Player-1329-0A1B2C3E", Name: "Bg Guy", Raw: "Bg-Guy-PvP-US", Reaction: domain.ReactionHostile, LastSeen: now,
+			Fixes: []domain.Fix{{T: now, MapID: 1460, X: 50, Y: 50, Kind: domain.FixExact}}})
+		p.Charts = []domain.Chart{{MapID: 1460, Zone: "Warsong Gulch", X1: 100, Y1: 100}, {MapID: 1411, Zone: "Durotar", X1: 100, Y1: 100}}
+	})
+	rec := hn.post(body, postOpts{})
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"filtered":1`) {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body)
+	}
+	if len(*got) != 1 || len((*got)[0].Contacts) != 1 || (*got)[0].Contacts[0].Name != "Mc Cheeki" || len((*got)[0].Charts) != 1 {
+		t.Errorf("the store must see only the open-world contact: %+v", *got)
+	}
+}
+
+func TestPing_OnlyBattlegroundDataIsAnsweredAcceptedWithoutTouchingTheStore(t *testing.T) {
+	hn := newHarness(t, nil)
+	got := recordStore(hn, okResult)
+	body := pingJSON(t, hn, func(p *domain.Ping) {
+		p.Contacts[0].Fixes[0].MapID = 1461
+		p.Charts = []domain.Chart{{MapID: 1461, Zone: "Arathi Basin", X1: 100, Y1: 100}}
+	})
+	rec := hn.post(body, postOpts{})
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"accepted":true`) || !strings.Contains(rec.Body.String(), `"filtered":1`) {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body)
+	}
+	if len(*got) != 0 {
+		t.Errorf("a ping with nothing left must not be stored: %+v", *got)
+	}
+}

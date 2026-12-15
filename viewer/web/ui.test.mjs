@@ -562,7 +562,8 @@ const layerOpts = (p) => p.$("layerSel").all().filter((o) => o.tagName === "OPTI
 
 test("layers: the dropdown lists All layers plus every layer seen", async () => {
   const p = await started();
-  assert.deepEqual(layerOpts(p), ["All layers", "Layer 1 (2)", "Layer 2 (1)"]);
+  // the default contacts carry no layer, so every layer shows all four
+  assert.deepEqual(layerOpts(p), ["All layers", "Layer 1 (4)", "Layer 2 (4)"]);
   assert.equal(p.$("layerSel").value, "");
 });
 test("layers: choosing a layer filters the list, is saved, and All layers shows everyone again", async () => {
@@ -578,19 +579,81 @@ test("layers: a layer-looking query in the top field narrows the dropdown; Enter
   const p = await started();
   p.update({ state: "ok", contacts: layered() }); await p.settle();
   p.type("q", "2");
-  assert.deepEqual(layerOpts(p), ["All layers", "Layer 2 (1)"]);
+  assert.deepEqual(layerOpts(p), ["All layers", "Layer 2 (2)"]);
   p.$("q").dispatchEvent(new Event("keydown", { key: "Enter" })); await p.settle();
   assert.equal(p.$("layerSel").value, "6835-12");
   assert.deepEqual(names(p).sort(), ["Bandit", "Wanderer"]);
   p.type("q", "11");                                    // a zone uid matches too
-  assert.deepEqual(layerOpts(p).slice(1), ["Layer 1 (2)"]);
+  assert.deepEqual(layerOpts(p).slice(1), ["Layer 1 (2)", "Layer 2 (2)"]); // the chosen layer stays listed while the query narrows
 });
 test("layers: a saved layer that no longer exists falls back to All layers; a plain name search leaves the list alone", async () => {
   const p = await boot(api({ getView: { ruleset: "pvp", orientation: "std", selectedMap: 0, configured: true, layer: "9-9" } }));
   await p.settle();
   assert.equal(p.$("layerSel").value, "");
   p.type("q", "Mc");
-  assert.deepEqual(layerOpts(p), ["All layers", "Layer 1 (2)", "Layer 2 (1)"]);
+  assert.deepEqual(layerOpts(p), ["All layers", "Layer 1", "Layer 2"]);
+});
+
+// Two on layer 11, one on 12, one with no layer; all on map 1.
+const mixed = () => [
+  { guid: G(1), name: "Ann", reaction: "hostile", mapId: 1, x: 30, y: 40, lastSeen: NOW - 30_000, kind: "exact", layer: "6835-11" },
+  { guid: G(2), name: "Bob", reaction: "hostile", mapId: 1, x: 60, y: 40, lastSeen: NOW - 30_000, kind: "exact", layer: "6835-11" },
+  { guid: G(3), name: "Cy", reaction: "hostile", mapId: 1, x: 20, y: 70, lastSeen: NOW - 30_000, kind: "exact", layer: "6835-12" },
+  { guid: G(4), name: "Dee", reaction: "hostile", mapId: 1, x: 80, y: 80, lastSeen: NOW - 30_000, kind: "exact" },
+];
+async function startedMixed() {
+  const p = await started(); p.update({ state: "ok", contacts: mixed() }); await p.settle(); p.frame(); return p;
+}
+test("layers: a player with no layer shows on every layer, and each count includes them", async () => {
+  const p = await startedMixed();
+  assert.deepEqual(layerOpts(p), ["All layers", "Layer 1 (3)", "Layer 2 (2)"]);
+  p.change("layerSel", "6835-12"); await p.settle();
+  assert.deepEqual(names(p).sort(), ["Cy", "Dee"]);
+  p.change("layerSel", "6835-11"); await p.settle();
+  assert.deepEqual(names(p).sort(), ["Ann", "Bob", "Dee"]);
+});
+test("layers: a layer a live dot carries shows up even when the server list is empty", async () => {
+  const p = await startedMixed();
+  assert.equal(p.$("layerSel").all().filter((o) => o.tagName === "OPTION").length, 3);
+});
+test("layers: selecting one dot sets its layer; a second dot sets All layers; leaving one sets that one's layer", async () => {
+  const p = await startedMixed();
+  const [ann, cy] = [mixed()[0], mixed()[2]];
+  p.pointer("click", ...at(ann)); await p.settle();
+  assert.equal(p.$("layerSel").value, "6835-11");
+  p.pointer("click", ...at(cy)); await p.settle();                 // Cy is not on layer 11 but an All-layers view shows both
+  assert.equal(p.$("chips").children.length, 2);
+  assert.equal(p.$("layerSel").value, "");
+  p.$("chips").children[1].children[1].click(); await p.settle();  // stop tracking Cy
+  assert.equal(p.$("layerSel").value, "6835-11");
+});
+test("layers: selecting a player with no layer leaves the dropdown alone", async () => {
+  const p = await startedMixed();
+  p.change("layerSel", "6835-12"); await p.settle();
+  p.pointer("click", ...at(mixed()[3])); await p.settle();
+  assert.equal(p.$("chips").children.length, 1);
+  assert.equal(p.$("layerSel").value, "6835-12");
+});
+test("canvas: the live dot can be clicked again anywhere inside it to stop tracking, even over its own trail dot", async () => {
+  const p = await startedMixed();
+  const c = mixed()[0], [x, y] = at(c);
+  p.pointer("click", x, y); await p.settle();
+  assert.equal(p.$("chips").children.length, 1);
+  p.frame();
+  for (const dx of [0, 2, 5]) {           // inside the trail dot's radius too
+    p.pointer("click", x + dx, y); await p.settle();
+    assert.equal(p.$("chips").children.length, 0, "un-tracked from dx=" + dx);
+    p.pointer("click", x, y); await p.settle();   // track again
+    assert.equal(p.$("chips").children.length, 1);
+  }
+});
+test("canvas: the click that ends a pan does not select the dot under the pointer", async () => {
+  const p = await started();
+  p.frame();
+  const [x, y] = at(contacts()[0]);
+  p.pointer("pointerdown", x, y); p.pointer("pointermove", x + 40, y); p.win.listeners.pointerup.forEach((f) => f());
+  p.pointer("click", x + 40, y); await p.settle();
+  assert.equal(p.$("chips").children.length, 0);
 });
 
 test("generate key: confirm click first, then save, ask Go, show the message; a refusal is shown as an error", async () => {

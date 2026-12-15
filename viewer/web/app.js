@@ -8,7 +8,7 @@
   const KEYFIELD = window.__app && window.__app.keyfield; // page-wide, added once per document by page.Build
   const appEl = $("app");
   const cv = $("radar"), ctx = cv.getContext("2d");
-  const st = { contacts: [], charts: [], layer: "", layers: [], layerQuery: "", mapSel: 0, view: { z: 1, cx: 50, cy: 50 }, orientation: "std", image: null, imageZone: "",
+  const st = { contacts: [], charts: [], layer: "", layers: [], layerAsked: new Set(), layersAt: 0, layerQuery: "", mapSel: 0, view: { z: 1, cx: 50, cy: 50 }, orientation: "std", image: null, imageZone: "",
     tracked: A.tracks.createTracked(), trails: new Map(), polls: 0, hits: [], pies: [], now: Date.now(), dirty: true, key: null, tab: "list",
     look: null, ap: null, colors: {}, filters: { friendly: true, hostile: true, neutral: true, onlyTracked: false }, tz: "local", ruleset: "normal",
     ui: null, lookDirty: false, conn: "connecting", startedAt: Date.now(), lastOkAt: 0, failures: 0, polls: 0, raf: 0 };
@@ -23,7 +23,9 @@
   const WORLD = A.world.WORLD;
   function inWorld() { return st.mapSel === WORLD; }
   function orient() { return inWorld() ? "std" : st.orientation; } // the world picture is never rotated
-  function layerContacts() { return st.layer ? st.contacts.filter((c) => c.layer === st.layer) : st.contacts; }
+  // A player with no known layer is shown on every layer.
+  const onLayer = (c, key) => !c.layer || c.layer === key;
+  function layerContacts() { return st.layer ? st.contacts.filter((c) => onLayer(c, st.layer)) : st.contacts; }
   function viewedMap() { return st.mapSel || A.list.autoMap(layerContacts()); }
   function zoneName(id) { const c = chartOf(id), z = A.world.ZONES[id]; return c ? c.zone : z ? z[0] : "Map " + id; }
   function chartOf(id) { return st.charts.find((c) => c.mapId === id); }
@@ -158,7 +160,7 @@
       const chip = document.createElement("span"), name = document.createElement("span"), x = document.createElement("button");
       chip.className = "tchip" + (t.guid === focusGuid() ? " focus" : ""); chip.style.borderColor = trackColorOf(t.guid);
       name.textContent = t.name; x.type = "button"; x.textContent = "x"; x.title = "Stop tracking"; x.setAttribute("aria-label", "Stop tracking " + t.name);
-      chip.addEventListener("click", () => { st.tracked.focusOn(t.guid); goToTracked(t.guid); renderChips(); renderList(); st.dirty = true; });
+      chip.addEventListener("click", () => { st.tracked.focusOn(t.guid); syncLayerToSelection(); goToTracked(t.guid); renderChips(); renderList(); st.dirty = true; });
       x.addEventListener("click", (e) => { e.stopPropagation(); untrack(t.guid); });
       chip.append(name, x); host.append(chip);
     }
@@ -184,14 +186,16 @@
   function track(guid, name) {
     const evicted = st.tracked.add(guid, name);
     if (evicted) st.trails.delete(evicted.guid);
+    syncLayerToSelection();
     fetchTrail(guid, name).then(() => { goToTracked(guid); });
     renderChips(); renderList(); st.dirty = true;
   }
   function untrack(guid) {
     st.tracked.remove(guid); st.trails.delete(guid);
+    syncLayerToSelection();
     renderChips(); renderList(); st.dirty = true;
   }
-  function clearTracked() { st.tracked.clear(); st.trails.clear(); renderChips(); renderList(); st.dirty = true; }
+  function clearTracked() { st.tracked.clear(); st.trails.clear(); syncLayerToSelection(); renderChips(); renderList(); st.dirty = true; }
   // Called on every poll: the focused player refreshes each time, the others every fifth poll.
   function refreshTrails() {
     st.polls++;
@@ -199,7 +203,7 @@
   }
   async function select(c) {
     if (st.tracked.has(c.guid) && focusGuid() === c.guid) { untrack(c.guid); return; } // clicking the focused player again stops tracking
-    if (st.tracked.has(c.guid)) st.tracked.focusOn(c.guid); else track(c.guid, c.name);
+    if (st.tracked.has(c.guid)) { st.tracked.focusOn(c.guid); syncLayerToSelection(); } else track(c.guid, c.name);
     if (c.mapId && (inWorld() || viewedMap() !== c.mapId)) goToMap(c.mapId);
     renderChips(); renderList(); st.dirty = true;
     const r = await api.call("copyTarget", c.name);
@@ -228,8 +232,10 @@
   // ---- layers: every layer ever seen (server list) plus any a live contact carries; typing a layer query narrows the list ----
   const LAYER_QUERY = /^(layer\s*)?\d+(-\d+)?$/i;
   function layerRows() {
-    const rows = st.layers.map((l) => ({ key: l.key, label: l.label, count: l.contacts }));
-    for (const c of st.contacts) if (c.layer && !rows.some((r) => r.key === c.layer)) rows.push({ key: c.layer, label: "Layer ?", count: 0 });
+    const rows = st.layers.map((l) => ({ key: l.key, label: l.label }));
+    for (const c of st.contacts) if (c.layer && !rows.some((r) => r.key === c.layer)) rows.push({ key: c.layer, label: "Layer ?" });
+    // the count is the number of dots that layer shows, which includes the players with no layer
+    for (const r of rows) r.count = st.contacts.filter((c) => onLayer(c, r.key)).length;
     return rows;
   }
   function matchLayerRows(rows, q) {
@@ -242,7 +248,10 @@
     const all = document.createElement("option");
     all.value = ""; all.textContent = "All layers"; sel.append(all);
     const narrowing = LAYER_QUERY.test(st.layerQuery.trim());
-    for (const r of narrowing ? matchLayerRows(layerRows(), st.layerQuery) : layerRows()) {
+    const rows = layerRows(), match = narrowing ? matchLayerRows(rows, st.layerQuery) : rows;
+    // the chosen layer stays listed while a query narrows the list, so typing never silently changes the view
+    const shown = rows.filter((r) => match.includes(r) || r.key === keep);
+    for (const r of shown) {
       const o = document.createElement("option");
       o.value = r.key; o.textContent = r.label + (r.count ? " (" + r.count + ")" : "");
       sel.append(o);
@@ -251,8 +260,28 @@
     if (sel.value !== keep) st.layer = sel.value;
   }
   async function loadLayers() {
+    st.layersAt = Date.now();
     const r = await api.call("getLayers");
-    if (r.ok) { st.layers = r.layers || []; fillLayers(); }
+    if (r.ok) { st.layers = r.layers || []; st.layerAsked = new Set(); fillLayers(); }
+  }
+  // A live dot carries a layer the server list lacks (a new layer was just seen): ask again, once per layer and at most once a minute.
+  function loadLayersIfUnknown() {
+    const unknown = st.contacts.filter((c) => c.layer && !st.layers.some((l) => l.key === c.layer) && !st.layerAsked.has(c.layer));
+    if (!unknown.length || Date.now() - st.layersAt < 60000) return;
+    for (const c of unknown) st.layerAsked.add(c.layer);
+    loadLayers();
+  }
+  // The dropdown follows the selection: several tracked players -> All layers; exactly one -> that player's layer
+  // (left alone when the player has none or is not on the radar). Keeps the zoom and pan, unlike picking a layer by hand.
+  function syncLayerToSelection() {
+    let key = null;
+    if (st.tracked.size > 1) key = "";
+    else if (st.tracked.size === 1) {
+      const g = st.tracked.list()[0].guid, c = st.contacts.find((x) => x.guid === g);
+      if (c && c.layer) key = c.layer;
+    }
+    if (key === null || key === st.layer) return;
+    st.layer = key; fillLayers(); renderList(); loadImage(); st.dirty = true; persist();
   }
   function setLayer(key) { st.layer = key; st.view = { z: 1, cx: 50, cy: 50 }; fillLayers(); renderList(); loadImage(); st.dirty = true; persist(); }
   $("layerSel").addEventListener("change", () => setLayer($("layerSel").value));
@@ -267,7 +296,7 @@
       st.contacts = u.contacts; st.polls++;
       $("updated").textContent = A.list.fmtClock(Date.now(), st.tz);
       renderList(); loadImage(); fillMaps(); fillLayers(); refreshTrails(); st.dirty = true;
-      if (st.polls % 6 === 1) loadLayers();
+      if (st.polls % 6 === 1) loadLayers(); else loadLayersIfUnknown();
     }
     renderPanel();
     if (u.state === "authFailed") say($("msg"), "The server rejected the key.", false);
@@ -407,9 +436,9 @@
   }
 
   // ---- canvas interaction: wheel zoom, drag pan, click ----
-  let drag = null;
+  let drag = null, dragMoved = false; // the window pointerup clears drag before click fires, so dragMoved outlives it
   cv.addEventListener("wheel", (e) => { e.preventDefault(); st.view.z = Math.min(20, Math.max(1, st.view.z * (e.deltaY < 0 ? 1.15 : 1 / 1.15))); A.radar.clampView(st.view, size()); st.dirty = true; }, { passive: false });
-  cv.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, moved: false }; });
+  cv.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, moved: false }; dragMoved = false; });
   window.addEventListener("pointerup", () => { drag = null; });
   const tip = $("tip");
   function hideTip() { tip.hidden = true; cv.classList.remove("pick"); }
@@ -444,11 +473,11 @@
     const alt = orient() === "alt";
     st.view.cx -= alt ? d.y : d.x; st.view.cy -= alt ? d.x : d.y;
     A.radar.clampView(st.view, size());
-    if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3) drag.moved = true;
+    if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3) { drag.moved = true; dragMoved = true; }
     drag.x = e.clientX; drag.y = e.clientY; st.dirty = true;
   });
   cv.addEventListener("click", (e) => {
-    if (drag && drag.moved) return;
+    if (dragMoved) { dragMoved = false; return; } // the click that ends a pan is not a selection
     const r = cv.getBoundingClientRect();
     if (inWorld()) {
       const p = A.world.hit(st.pies, e.clientX - r.left, e.clientY - r.top);

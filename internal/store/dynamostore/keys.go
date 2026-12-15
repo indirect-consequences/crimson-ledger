@@ -19,6 +19,8 @@ const (
 	prefixKey     = "KEY#"
 	prefixKeyHist = "KHIST#" // a replaced API key
 	prefixKeyLim  = "KLIM#"  // self-service rate limit per client address hash and scope
+	prefixLayer   = "L#"   // one row per layer seen on a ruleset
+	prefixLayerSeq = "LS#" // label counter per ruleset and server id
 	prefixRuleset = "R#" // GSI1PK of contacts
 	keyChart      = "CHART"
 	keyAPIKeys    = "KEYS" // GSI1PK of API keys
@@ -48,6 +50,10 @@ func contactKey(rs domain.Ruleset, guid string) (pk, sk string) {
 func contactIndexKey(rs domain.Ruleset, lastSeen int64) (pk, sk string) {
 	return prefixRuleset + string(rs), pad(lastSeen, timeDigits)
 }
+
+func layerPK(rs domain.Ruleset) string { return prefixLayer + string(rs) }
+
+func layerSeqPK(rs domain.Ruleset, server string) string { return prefixLayerSeq + string(rs) + sep + server }
 
 func fixPK(rs domain.Ruleset, guid string) string { return prefixFix + string(rs) + sep + guid }
 

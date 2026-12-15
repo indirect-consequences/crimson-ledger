@@ -50,7 +50,7 @@ func TestWordPK_UsesFirstTwoRunes(t *testing.T) {
 
 func TestKeyFormats_AreDocumentedInReadme(t *testing.T) {
 	readme := readFile(t, "../../../database/dynamodb/README.md")
-	for _, prefix := range []string{prefixContact, prefixFix, prefixWord, prefixKill, prefixBounty, prefixBatch, prefixVersion, prefixKey, prefixRuleset, keyChart} {
+	for _, prefix := range []string{prefixContact, prefixFix, prefixWord, prefixKill, prefixBounty, prefixBatch, prefixVersion, prefixKey, prefixRuleset, keyChart, prefixLayer, prefixLayerSeq} {
 		if !strings.Contains(readme, prefix) {
 			t.Errorf("README.md does not document the key prefix %q", prefix)
 		}

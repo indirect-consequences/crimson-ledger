@@ -20,6 +20,7 @@ export interface LogEvent {
   amount: number; hasAmount: boolean;
   isDamage: boolean; isHeal: boolean;
   zone: string;
+  zoneId: number;          // ZONE_CHANGE: the instance (map) id; 0 and 1 are the continents
   map: MapBounds | null;
   advancedEnabled: boolean | null;
   unconscious: boolean;    // feign death, not a real death
@@ -42,7 +43,7 @@ export function parseLine(rawLine: string): LogEvent {
   const type = f[0] as string;
   const ev: LogEvent = {
     time, type, src: NO_UNIT, dst: NO_UNIT, info: null, amount: 0, hasAmount: false,
-    isDamage: false, isHeal: false, zone: "", map: null, advancedEnabled: null, unconscious: false,
+    isDamage: false, isHeal: false, zone: "", zoneId: 0, map: null, advancedEnabled: null, unconscious: false,
   };
   switch (type) {
     case "COMBAT_LOG_VERSION":
@@ -50,6 +51,7 @@ export function parseLine(rawLine: string): LogEvent {
       break;
     case "ZONE_CHANGE":
       if (f.length > 2) ev.zone = f[2] ?? "";
+      if (f.length > 1) ev.zoneId = Number.parseInt(f[1] ?? "", 10) || 0;
       break;
     case "MAP_CHANGE":
       ev.map = parseMapChange(f);

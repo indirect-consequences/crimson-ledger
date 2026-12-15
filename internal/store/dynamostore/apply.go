@@ -25,7 +25,7 @@ func (s *Store) ApplyPing(ctx context.Context, p domain.Ping, now time.Time) (st
 		return store.ApplyResult{Duplicate: seen}, wrapApply(p, err)
 	}
 	for _, step := range []func(context.Context, domain.Ping) error{
-		s.upsertContacts, s.putFixes, s.putWords, s.putCharts, s.applyKills, s.bumpVersion,
+		s.upsertContacts, s.putFixes, s.recordLayers, s.putWords, s.putCharts, s.applyKills, s.bumpVersion,
 	} {
 		if err := step(ctx, p); err != nil {
 			return store.ApplyResult{}, wrapApply(p, err)
@@ -80,6 +80,9 @@ func (s *Store) putFixes(ctx context.Context, p domain.Ping) error {
 		for _, f := range c.Fixes {
 			it := key(fixPK(p.Ruleset, c.GUID), fixSK(f.T, f.MapID))
 			it["x"], it["y"], it["kd"] = flt(f.X), flt(f.Y), str(string(f.Kind))
+			if l := layerOf(f.Layer, p.Layer); l != "" {
+				it["ly"] = str(l)
+			}
 			it["ttl"] = num(ttlSeconds(f.T, Retention))
 			reqs = append(reqs, putRequest(it))
 		}

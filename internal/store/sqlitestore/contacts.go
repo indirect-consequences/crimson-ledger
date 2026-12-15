@@ -12,9 +12,11 @@ import (
 const (
 	insertContactSQL = `INSERT INTO contacts (ruleset, guid, name, raw, reaction, first_seen, last_seen, last_map, last_x, last_y, last_kind, last_layer)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-	// A newer ping moves the contact; a contact without fixes keeps its old position (COALESCE).
+	// A newer ping moves the contact; a contact without fixes keeps its old position (COALESCE). The layer belongs to the
+	// newest fix: a newer fix with no layer (the scout stopped trusting it) clears it, a ping without a fix leaves it alone.
 	updateContactSQL = `UPDATE contacts SET name = ?, raw = ?, reaction = ?, last_seen = ?,
-		last_map = COALESCE(?, last_map), last_x = COALESCE(?, last_x), last_y = COALESCE(?, last_y), last_kind = COALESCE(?, last_kind), last_layer = COALESCE(?, last_layer)
+		last_map = COALESCE(?, last_map), last_x = COALESCE(?, last_x), last_y = COALESCE(?, last_y), last_kind = COALESCE(?, last_kind),
+		last_layer = CASE WHEN ? THEN ? ELSE last_layer END
 		WHERE ruleset = ? AND guid = ?`
 	lowerFirstSeenSQL = `UPDATE contacts SET first_seen = MIN(first_seen, ?) WHERE ruleset = ? AND guid = ?`
 )
@@ -48,7 +50,8 @@ func upsertContact(ctx context.Context, tx *sql.Tx, rs domain.Ruleset, c domain.
 		return nil
 	}
 	pos := positionArgs(newest, pingLayer)
-	args := append([]any{c.Name, c.Raw, string(c.Reaction), c.LastSeen}, pos...)
+	args := append([]any{c.Name, c.Raw, string(c.Reaction), c.LastSeen}, pos[:4]...)
+	args = append(args, newest != nil, pos[4])
 	if _, err := tx.ExecContext(ctx, updateContactSQL, append(args, string(rs), c.GUID)...); err != nil {
 		return err
 	}

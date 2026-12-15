@@ -3,6 +3,7 @@ import type { LogEvent } from "./parser";
 import { KillDetector } from "./kills";
 import { Tracker } from "./tracker";
 import { LayerDetector } from "./layers";
+import { instanceIdOf, isInstancedPvPInstance, isInstancedPvPZone, isOpenWorldContinent } from "./pvpzones";
 import { deriveSource } from "./source";
 import { detectFromRawName, parseRuleset } from "./ruleset";
 import { LIMITS, type Chart, type Kill, type Ping, type Ruleset } from "./types";
@@ -24,6 +25,7 @@ export class Batcher {
   private kd = new KillDetector();
   private ld = new LayerDetector();
   private pending: Kill[] = [];
+  private pvp = false;   // the log owner is in a battleground or an arena: nothing seen there is recorded
   private sent = 0;
 
   constructor(private o: BatcherOptions) {
@@ -38,6 +40,8 @@ export class Batcher {
   get source(): string { return this.o.source ?? deriveSource(this.tr.owner, this.tr.realm, this.o.installId ?? ""); }
 
   apply(ev: LogEvent): void {
+    this.trackPvP(ev);
+    if (this.pvp && ev.type !== "ZONE_CHANGE" && ev.type !== "MAP_CHANGE") return;
     this.tr.apply(ev);
     this.ld.apply(ev);
     const k = this.kd.apply(ev);
@@ -48,6 +52,25 @@ export class Batcher {
         const id = detectFromRawName(raw);
         if (id) this.detected = id;
       }
+    }
+  }
+
+  /**
+   * Keeps `pvp`. On: a ZONE_CHANGE to a listed battleground/arena (id or name), or a Creature/Vehicle GUID whose instance field is
+   * a listed id (the client does not always log a ZONE_CHANGE for an instance, and a log may start inside one). Off: only a
+   * continent ZONE_CHANGE or an open-world creature (instance field 0), so a sub-zone line inside a battleground changes nothing.
+   */
+  private trackPvP(ev: LogEvent): void {
+    if (ev.type === "ZONE_CHANGE") {
+      if (isInstancedPvPInstance(ev.zoneId) || isInstancedPvPZone(ev.zone)) this.pvp = true;
+      else if (isOpenWorldContinent(ev.zoneId)) this.pvp = false;
+      return;
+    }
+    for (const g of [ev.src.guid, ev.dst.guid]) {
+      const id = instanceIdOf(g);
+      if (id === null) continue;
+      if (id === 0) this.pvp = false;
+      else if (isInstancedPvPInstance(id)) this.pvp = true;
     }
   }
 

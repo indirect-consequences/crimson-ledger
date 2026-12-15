@@ -7,8 +7,10 @@ keeps this table and that file in step. Times are zero-padded to 13 digits and m
 
 | Entity | PK | SK | Attributes |
 |---|---|---|---|
-| Contact | `C#<ruleset>#<guid>` | `META` | `nm` name, `rw` raw, `rx` reaction, `fs` firstSeen, `ls` lastSeen, `mp` `x` `y` `kd` last position; `GSI1PK=R#<ruleset>`, `GSI1SK=<lastSeen>` |
-| Fix | `F#<ruleset>#<guid>` | `<t>#<mapId>` | `x` `y` `kd`, `ttl = t + 24 h` |
+| Contact | `C#<ruleset>#<guid>` | `META` | `nm` name, `rw` raw, `rx` reaction, `fs` firstSeen, `ls` lastSeen, `mp` `x` `y` `kd` last position, `ly` its layer (belongs to the newest fix; a newer fix without a layer removes it); `GSI1PK=R#<ruleset>`, `GSI1SK=<lastSeen>` |
+| Fix | `F#<ruleset>#<guid>` | `<t>#<mapId>` | `x` `y` `kd`, `ly` layer (only when known), `ttl = t + 24 h` |
+| Layer | `L#<ruleset>` | `<serverId>-<zoneUid>` | `lyn` label number ("Layer N", per server, first seen first), `fs` `ls` first and last seen |
+| Layer counter | `LS#<ruleset>#<serverId>` | `-` | `n` last label number handed out; a new layer takes `n+1` in one transaction with its `L#` row |
 | Name word | `W#<ruleset>#<first 2 runes of word>` | `<word>#<guid>` | prefix search with `begins_with(SK, q)`; `#` inside words becomes `_` |
 | Kill | `K#<ruleset>#<killer>` | `<t>#<victim>` | `mp`, `ttl = t + 24 h` |
 | Bounty total | `B#<ruleset>` | `<killer guid>` | `kills`, `lastKill` |

@@ -155,24 +155,28 @@
     return hits;
   }
 
-  /** Pick the clicked blip (nearest within its radius). */
-  function hitTest(hits, x, y) {
+  function nearest(hits, x, y, want) {
     let best = null, bd = Infinity;
     for (const h of hits) {
+      if (!want(h)) continue;
       const d = Math.hypot(h.x - x, h.y - y);
       if (d <= h.r && d < bd) { best = h; bd = d; }
     }
-    return best && best.contact;
+    return best;
   }
 
-  /** Like hitTest but returns the whole hit ({contact} for a live dot, {fix,name} for a historical one). Live dots win ties. */
+  /**
+   * Pick the clicked live dot (nearest within its radius). Trail dots never take part: a history dot lying under a live
+   * dot used to win the "nearest" contest and swallow the click, so a tracked player could not be un-tracked there.
+   */
+  function hitTest(hits, x, y) {
+    const best = nearest(hits, x, y, (h) => h.contact);
+    return best ? best.contact : null;
+  }
+
+  /** Like hitTest but returns the whole hit ({contact} for a live dot, {fix,name} for a historical one). A live dot always beats a trail dot. */
   function hitTarget(hits, x, y) {
-    let best = null, bd = Infinity;
-    for (const h of hits) {
-      const d = Math.hypot(h.x - x, h.y - y) - (h.contact ? 2 : 0);
-      if (d <= h.r && d < bd) { best = h; bd = d; }
-    }
-    return best;
+    return nearest(hits, x, y, (h) => h.contact) || nearest(hits, x, y, (h) => !h.contact);
   }
 
   window.__app.radar = { project, clampView, pixelsToPercent, draw, hitTest, hitTarget, hitRadius, isStale, STALE_MS };

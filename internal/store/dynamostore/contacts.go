@@ -16,6 +16,8 @@ const (
 	// attributes are only part of the expression when the ping has a fix (see contactUpdate).
 	setContact = "SET nm = :nm, rw = :raw, rx = :rx, ls = :t, GSI1PK = :gp, GSI1SK = :gs, fs = if_not_exists(fs, :fs)"
 	setPos     = ", mp = :mp, x = :x, y = :y, kd = :kd"
+	// removeLayer ends the expression (REMOVE is its own clause, after every SET).
+	removeLayer = " REMOVE ly"
 	// An older ping never moves a contact backwards.
 	notOlder = "attribute_not_exists(ls) OR ls <= :t"
 	lowerFS  = "SET fs = :fs"
@@ -26,15 +28,15 @@ const (
 // but it may still lower firstSeen (out-of-order uploads).
 func (s *Store) upsertContacts(ctx context.Context, p domain.Ping) error {
 	for _, c := range p.Contacts {
-		if err := s.upsertContact(ctx, p.Ruleset, c); err != nil {
+		if err := s.upsertContact(ctx, p.Ruleset, c, p.Layer); err != nil {
 			return fmt.Errorf("upsert contact %s: %w", c.GUID, err)
 		}
 	}
 	return nil
 }
 
-func (s *Store) upsertContact(ctx context.Context, rs domain.Ruleset, c domain.Contact) error {
-	in := contactUpdate(s.table, rs, c)
+func (s *Store) upsertContact(ctx context.Context, rs domain.Ruleset, c domain.Contact, pingLayer string) error {
+	in := contactUpdate(s.table, rs, c, pingLayer)
 	res, err := s.db.UpdateItem(ctx, in)
 	old := item(nil)
 	switch {
@@ -52,7 +54,7 @@ func (s *Store) upsertContact(ctx context.Context, rs domain.Ruleset, c domain.C
 }
 
 // contactUpdate builds the conditional upsert; ALL_OLD returns the item as it was so no extra read is needed.
-func contactUpdate(tableName string, rs domain.Ruleset, c domain.Contact) *dynamodb.UpdateItemInput {
+func contactUpdate(tableName string, rs domain.Ruleset, c domain.Contact, pingLayer string) *dynamodb.UpdateItemInput {
 	pk, sk := contactKey(rs, c.GUID)
 	gp, gs := contactIndexKey(rs, c.LastSeen)
 	expr := setContact
@@ -61,6 +63,12 @@ func contactUpdate(tableName string, rs domain.Ruleset, c domain.Contact) *dynam
 	if f := newestFix(c); f != nil {
 		expr += setPos
 		vals[":mp"], vals[":x"], vals[":y"], vals[":kd"] = num(int64(f.MapID)), flt(f.X), flt(f.Y), str(string(f.Kind))
+		if l := layerOf(f.Layer, pingLayer); l != "" {
+			expr += ", ly = :ly"
+			vals[":ly"] = str(l)
+		} else {
+			expr += removeLayer // the layer belongs to the newest fix: a layerless one clears it
+		}
 	}
 	return &dynamodb.UpdateItemInput{
 		TableName: aws.String(tableName), Key: key(pk, sk), UpdateExpression: aws.String(expr),

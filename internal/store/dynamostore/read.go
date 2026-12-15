@@ -67,9 +67,9 @@ func sweepRows(items []item, q store.SweepQuery, since int64) []domain.SweepCont
 		c := domain.SweepContact{
 			GUID: strings.TrimPrefix(getStr(it, "PK"), prefixContact+string(q.Ruleset)+sep), Name: getStr(it, "nm"),
 			Reaction: domain.Reaction(getStr(it, "rx")), LastSeen: getInt(it, "ls"),
-			MapID: int(getInt(it, "mp")), X: getFloat(it, "x"), Y: getFloat(it, "y"), Kind: domain.FixKind(getStr(it, "kd")),
+			MapID: int(getInt(it, "mp")), X: getFloat(it, "x"), Y: getFloat(it, "y"), Kind: domain.FixKind(getStr(it, "kd")), Layer: getStr(it, "ly"),
 		}
-		if !has(it, "mp") || c.LastSeen < since || (q.MapID != nil && c.MapID != *q.MapID) {
+		if !has(it, "mp") || c.LastSeen < since || (q.MapID != nil && c.MapID != *q.MapID) || (q.Layer != "" && c.Layer != q.Layer) {
 			continue
 		}
 		out = append(out, c)
@@ -328,7 +328,7 @@ func buildTrail(guid, name string, items []item, zones map[int]string, f store.T
 func fixOf(it item) domain.Fix {
 	id, _ := parseFixSK(getStr(it, "SK"))
 	t := parseSKInt(getStr(it, "SK"))
-	return domain.Fix{T: t, MapID: id, X: getFloat(it, "x"), Y: getFloat(it, "y"), Kind: domain.FixKind(getStr(it, "kd"))}
+	return domain.Fix{T: t, MapID: id, X: getFloat(it, "x"), Y: getFloat(it, "y"), Kind: domain.FixKind(getStr(it, "kd")), Layer: getStr(it, "ly")}
 }
 
 // parseSKInt reads the leading digits of a sort key.
@@ -337,10 +337,4 @@ func parseSKInt(sk string) int64 {
 	var n int64
 	_, _ = fmt.Sscanf(head, "%d", &n)
 	return n
-}
-
-// Layers is not stored in DynamoDB yet (docs/plans/go-layers.md: the DynamoDB layer table is a later step), so no
-// layer is ever listed. Sweeps ignore the layer filter there for the same reason.
-func (s *Store) Layers(_ context.Context, _ domain.Ruleset) ([]domain.LayerInfo, error) {
-	return []domain.LayerInfo{}, nil
 }

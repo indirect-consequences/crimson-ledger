@@ -26,6 +26,7 @@ type Batcher struct {
 	kd          *kills.Detector
 	ld          layers.Detector
 	pending     []domain.Kill
+	pvp         bool // the log owner is in a battleground or an arena: nothing seen there is recorded
 	contacts    int // contacts sent so far (a counter for the UI)
 }
 
@@ -52,6 +53,10 @@ func NewBatcher(o BatcherOptions) *Batcher {
 
 // Apply feeds one event.
 func (b *Batcher) Apply(ev parser.Event) {
+	b.trackPvP(ev)
+	if b.pvp && ev.Type != "ZONE_CHANGE" && ev.Type != "MAP_CHANGE" {
+		return // competitive instanced PvP is not part of the open-world picture
+	}
 	b.tr.Apply(ev)
 	b.ld.Apply(ev)
 	if k, ok := b.kd.Apply(ev); ok && len(b.pending) < domain.MaxKills*4 {
@@ -59,6 +64,32 @@ func (b *Batcher) Apply(ev parser.Event) {
 	}
 	if b.fixedRules == "" {
 		b.detect(ev)
+	}
+}
+
+// trackPvP keeps b.pvp. Two signals turn it on: a ZONE_CHANGE to a listed battleground/arena (id or name), and a Creature or
+// Vehicle GUID whose instance field is a listed id (the client does not always log a ZONE_CHANGE for an instance, and a log may
+// start inside one). Only a continent ZONE_CHANGE or an open-world creature (instance field 0) turns it off, so a sub-zone line
+// or an unlisted id inside a battleground never re-enables recording.
+func (b *Batcher) trackPvP(ev parser.Event) {
+	if ev.Type == "ZONE_CHANGE" {
+		switch {
+		case domain.IsInstancedPvPInstance(ev.ZoneID) || domain.IsInstancedPvPZone(ev.Zone):
+			b.pvp = true
+		case domain.IsOpenWorldContinent(ev.ZoneID):
+			b.pvp = false
+		}
+		return
+	}
+	for _, g := range [...]string{ev.Src.GUID, ev.Dst.GUID} {
+		id, ok := layers.InstanceID(g)
+		switch {
+		case !ok:
+		case id == 0:
+			b.pvp = false
+		case domain.IsInstancedPvPInstance(id):
+			b.pvp = true
+		}
 	}
 }
 

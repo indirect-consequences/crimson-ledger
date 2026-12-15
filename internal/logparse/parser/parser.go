@@ -62,6 +62,7 @@ type Event struct {
 	IsDamage        bool // a damage event (excluding *_LANDED duplicates)
 	IsHeal          bool
 	Zone            string     // ZONE_CHANGE
+	ZoneID          int        // ZONE_CHANGE: the instance (map) id, 0 and 1 are the continents
 	Map             *MapBounds // MAP_CHANGE
 	AdvancedEnabled *bool      // COMBAT_LOG_VERSION
 	Unconscious     bool       // UNIT_DIED whose trailing unconsciousFlag is 1 (feign death), not a real death
@@ -103,6 +104,9 @@ func ParseLine(line string, loc *time.Location) (Event, error) {
 	case "ZONE_CHANGE":
 		if len(f) > 2 {
 			ev.Zone = f[2]
+		}
+		if len(f) > 1 {
+			ev.ZoneID, _ = strconv.Atoi(f[1])
 		}
 	case "MAP_CHANGE":
 		ev.Map = parseMapChange(f)
